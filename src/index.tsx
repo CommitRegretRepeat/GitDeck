@@ -31,7 +31,7 @@ type SelfUpdate = {
 type Page =
   | "GitDeck"
   | "Discover"
-  | "Library"
+  | "Plugin Library"
   | "Plugin"
   | "Updates"
   | "Settings"
@@ -556,7 +556,7 @@ function Panel() {
       page === "Downloads"
         ? "Settings"
         : page === "Link plugin" || page === "Plugin"
-          ? "Library"
+          ? "Plugin Library"
           : "GitDeck",
     );
   }
@@ -937,7 +937,7 @@ function Panel() {
                     if (inventory.some((r) => r.name === remove.name))
                       throw Error("Plugin is still installed.");
                     await rpc("unlink", { name: remove.name });
-                    go("Library");
+                    go("Plugin Library");
                     await refresh();
                   }),
                 )}
@@ -995,7 +995,11 @@ function Panel() {
         ) : page === "GitDeck" ? (
           <>
             {button("Discover", () => go("Discover"))}
-            {button("Library", () => go("Library"), linked.length + " linked")}
+            {button(
+              "Plugin Library",
+              () => go("Plugin Library"),
+              linked.length + " linked",
+            )}
             {button(
               "Updates",
               () => go("Updates"),
@@ -1039,8 +1043,47 @@ function Panel() {
               </ButtonItem>
             </PanelSectionRow>
           </>
-        ) : page === "Library" ? (
+        ) : page === "Plugin Library" ? (
           <>
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                bottomSeparator="thick"
+                disabled={!!busy}
+                onClick={() => go("Link plugin")}
+              >
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontWeight: 700,
+                  }}
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="22"
+                    height="22"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="11"
+                      fill="#65edbd"
+                      stroke="#14533f"
+                    />
+                    <path
+                      d="M12 6.5 V17.5 M6.5 12 H17.5"
+                      stroke="#073729"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  Link installed plugin
+                </span>
+              </ButtonItem>
+            </PanelSectionRow>
             {!linked.length &&
               note(
                 "No linked plugins yet. Install one in Discover or link an existing copy.",
@@ -1055,7 +1098,6 @@ function Panel() {
                 row.version + (row.paused ? " • Tracking paused" : ""),
               ),
             )}
-            {button("Link installed plugin", () => go("Link plugin"))}
           </>
         ) : page === "Plugin" ? (
           current ? (
@@ -1091,7 +1133,7 @@ function Panel() {
                 () =>
                   run("Unlinking…", async () => {
                     await rpc("unlink", { name: current.name });
-                    go("Library");
+                    go("Plugin Library");
                     await refresh();
                   }),
                 "Keeps the plugin installed.",

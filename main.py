@@ -134,7 +134,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.3.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.3.3"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -493,7 +493,7 @@ class Plugin:
         name = args["name"]
         current = self._source(name)
         if not current["repo"] or current["repo"] != args.get("repo"):
-            raise ValueError("Source changed. Refresh the library.")
+            raise ValueError("Source changed. Refresh the Plugin Library.")
         channel = args.get("channel", current["channel"])
         paused = args.get("paused", current["paused"])
         if channel not in ("stable", "preview") or type(paused) is not bool:

@@ -1,9 +1,9 @@
-# GitDeck 0.2.0
+# GitDeck 0.2.1
 
 An experimental Decky plugin for finding GitHub release ZIPs and checking installed versions from Gaming Mode. The backend uses Python and Decky's bundled libraries. GitDeck requests no root flag.
 
 > [!IMPORTANT]
-> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.2.0.zip** for this version. Leave it zipped.
+> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.2.1.zip** for this version. Leave it zipped.
 >
 > **Source code (zip)** and **Code → Download ZIP** omit the compiled interface. Installing either can cause a “Failed to fetch dynamically imported module” error. If that happens, install the packaged ZIP from Assets.
 
@@ -16,7 +16,7 @@ An experimental Decky plugin for finding GitHub release ZIPs and checking instal
 | Updates | Check all tracked plugins. A highlighted GitDeck update appears above the pending plugin list. |
 | Settings | Select GitDeck’s channel, choose a check interval, manage notifications and open download settings. |
 
-Use Back or the controller’s B button to return. The **Full disclaimer** link at the bottom opens the complete notice without losing the current page.
+Use Back or the controller’s B button to return. The **Full disclaimer** link appears only at the bottom of the GitDeck home page.
 
 ## Plugin risks and liability
 
@@ -32,7 +32,7 @@ Nothing in this notice excludes or limits any right, guarantee, remedy or liabil
 
 ## Install and try
 
-1. Copy GitDeck-v0.2.0.zip to Downloads on your Deck. Leave the ZIP intact.
+1. Copy GitDeck-v0.2.1.zip to Downloads on your Deck. Leave the ZIP intact.
 2. In Decky settings, enable Developer Mode. Open Developer and choose Install from ZIP. Select the release ZIP and confirm.
 3. Open GitDeck in Quick Access and select **Discover**. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
 4. Check the owner, plugin name, package version and root flag. Search results are unreviewed. Selecting a repository downloads its sole ZIP for inspection. If several ZIPs exist, select one.
@@ -41,9 +41,9 @@ Nothing in this notice excludes or limits any right, guarantee, remedy or liabil
 
 ## Update GitDeck
 
-If v0.1.3 reports a certificate error, install GitDeck-v0.2.0.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
+If v0.1.3 reports a certificate error, install GitDeck-v0.2.1.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
 
-On v0.1.5 through v0.1.8, enable **Include prereleases** and choose **Check for updates**. On v0.2.0, use **Settings → GitDeck update channel** and **Updates → Check for updates**. On opening the panel, GitDeck checks the selected release channel of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
+On v0.1.5 through v0.1.8, enable **Include prereleases** and choose **Check for updates**. On v0.2.0 and later, use **Settings → GitDeck update channel** and **Updates → Check for updates**. On opening the panel, GitDeck checks the selected release channel of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
 
 **Stable only** is the default. Select **Stable + prereleases** to compare the newest 100 published release entries and offer the highest supported version, including stable builds. Drafts are ignored. A release marked as a prerelease can use a normal tag such as v0.2.0 or a version such as v0.2.0-rc.1. The package version and asset name must match the tag without its leading v. A final version supersedes its release candidate. Promoting the same numeric version does not reinstall it.
 
@@ -103,12 +103,12 @@ npm ci --ignore-scripts
 npm run package
 ```
 
-The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.2.0.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
+The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.2.1.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
 
-## On-device checks for v0.2.0
+## On-device checks for v0.2.1
 
 1. Upgrade from v0.1.8 and verify that existing sources and GitDeck’s own channel persist.
 2. Navigate between Library tabs with the D-pad and touch. Check long names and Back navigation.
 3. Change one plugin to Stable + prereleases. Confirm the other tabs and GitDeck retain their channels after a restart.
 4. Pause tracking, check the Updates page and resume tracking. Verify that a pending GitDeck update has its own highlighted section.
-5. Check both Settings dropdowns and open the disclaimer from a package preview. Returning should preserve the selected package.
+5. Open the full disclaimer from Home and return with Back. Confirm the link is absent on all other pages.

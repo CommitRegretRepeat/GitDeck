@@ -91,6 +91,9 @@ function render() {
 function buttons(){
   return render().filter(n=>n.type==="ButtonItem").map(n=>n.props.children);
 }
+function assertNoFooter(){
+  assert.ok(!render().some(n=>n.props.role==="link" && n.props.children==="Full disclaimer"));
+}
 function assertFooter(){
   const nodes=render();
   assert.equal(nodes.at(-1).props.role,"link");
@@ -121,8 +124,21 @@ render();
 await tick();
 assert.deepEqual(buttons(),["Discover","Library","Updates","Settings"]);
 assertFooter();
+await click("Full disclaimer");
+assertNoFooter();
+const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
+for (const clause of ["developers, maintainers and contributors", "elevated permissions",
+    "To the extent permitted by law", "Australian Consumer Law"]) {
+  assert.ok(fullText.includes(clause), clause);
+}
+assert.equal(nativeCall,undefined);
+await click("Back");
+assert.ok(!JSON.stringify(render()).includes("Australian Consumer Law"));
+assertFooter();
 await click("Settings");
+assertNoFooter();
 await click("Download settings");
+assertNoFooter();
 await click("Keep previous version • Off");
 assert.ok(cache.policy.backup);
 await click("Clear download cache");
@@ -148,6 +164,7 @@ await chooseOption("GitDeck update channel","preview");
 assert.equal(replies.self_channel,"preview");
 await click("Back");
 await click("Updates");
+assertNoFooter();
 assert.ok(JSON.stringify(render()).includes("Last successful check"));
 assert.ok(JSON.stringify(render()).includes("GitDeck • Self-update"));
 assert.ok(JSON.stringify(render()).includes("Prerelease"));
@@ -182,18 +199,9 @@ const {readFileSync} = await import("node:fs");
 const version = JSON.parse(readFileSync("package.json","utf8")).version;
 assert.ok(JSON.stringify(render()).includes("GitDeck "+version));
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
-assertFooter();
-await click("Full disclaimer");
-const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
-for (const clause of ["developers, maintainers and contributors", "elevated permissions",
-    "To the extent permitted by law", "Australian Consumer Law"]) {
-  assert.ok(fullText.includes(clause), clause);
-}
-assert.equal(nativeCall,undefined);
-await click("Back");
-assert.ok(!JSON.stringify(render()).includes("Australian Consumer Law"));
+assertNoFooter();
 await click("Demo");
-assertFooter();
+assertNoFooter();
 assert.equal(nativeCall,undefined);
 await click("Review replacement in Decky");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...args]);
@@ -207,6 +215,7 @@ assert.equal(promptHandler,undefined);
 nativeCall=undefined;
 await click("Back");
 await click("Library");
+assertNoFooter();
 assert.equal(render().filter(n=>n.props.role==="tab").length,2);
 await click("Second");
 await chooseOption("Plugin update channel","preview");
@@ -221,20 +230,21 @@ assert.ok(buttons().includes("View release"));
 await click("View release");
 await click("Back");
 await click("Uninstall…");
-assertFooter();
+assertNoFooter();
 await click("Cancel");
 assert.equal(nativeCall,undefined);
 await click("Back");
 await click("Discover");
+assertNoFooter();
 render().find(n=>n.type==="TextField").props.onChange({target:{value:"Demo"}});
 await click("Search GitHub");
-assertFooter();
+assertNoFooter();
 replies.release.files.push({id:2,file:"Alternate.zip",size:12});
 replies.prepare.current = "";
 await click(repo);
-assertFooter();
+assertNoFooter();
 await click("Demo.zip");
-assertFooter();
+assertNoFooter();
 await click("Back");
 assert.equal(nativeCall,undefined);
 console.log("Panel smoke test passed: search, ZIP review, update handoff and removal cancellation.");

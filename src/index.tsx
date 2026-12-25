@@ -901,7 +901,7 @@ function Panel() {
           </>
         ) : null}
       </PanelSection>
-      {!expanded && (
+      {page === "GitDeck" && !expanded && (
         <PanelSectionRow>
           <Focusable
             role="link"

@@ -16,7 +16,10 @@ globalThis.SP_REACT = {
 };
 const repo = "Demo/Decky";
 const args = ["file:///test.zip", "Demo", "2", "hash", 2];
+const selfArgs = ["file:///gitdeck.zip", "GitDeck", "0.1.4", "hash", 2];
 const replies = {
+  self_check: {version:"0.1.3",status:"Update available",tag:"v0.1.4",asset:{digest:"sha256:hash"}},
+  self_install: selfArgs,
   inventory: [{name:"Demo",version:"1",repo}],
   check: [{name:"Demo",version:"1",repo,status:"Update available"}],
   release: {repo,tag:"v2",files:[{id:1,file:"Demo.zip",size:10}]},
@@ -68,6 +71,13 @@ async function click(label) {
 }
 render();
 await tick();
+assert.equal(nativeCall,undefined);
+await click("Update GitDeck");
+assert.deepEqual(nativeCall,["utilities/install_plugin",...selfArgs]);
+nativeCall=undefined;
+replies.self_check={version:"0.1.4",status:"Current"};
+await click("Check for updates");
+assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
 assertDisclaimerBefore("Review update");
 await click("Read full disclaimer");
 const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");

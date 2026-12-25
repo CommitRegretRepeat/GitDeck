@@ -1,4 +1,4 @@
-# GitDeck 0.1.2
+# GitDeck 0.1.3
 
 An experimental Decky plugin for finding GitHub release ZIPs and checking installed versions from Gaming Mode. The backend uses the Python standard library and Decky's bundled API. GitDeck requests no root flag.
 
@@ -16,12 +16,18 @@ Nothing in this notice excludes or limits any right, guarantee, remedy or liabil
 
 ## Install and try
 
-1. Copy GitDeck-v0.1.2.zip to Downloads on your Deck. Leave the ZIP intact.
+1. Copy GitDeck-v0.1.3.zip to Downloads on your Deck. Leave the ZIP intact.
 2. In Decky settings, enable Developer Mode. Open Developer and choose Install from ZIP. Select the release ZIP and confirm.
 3. Open GitDeck in Quick Access. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
 4. Check the owner, plugin name, package version and root flag. Search results are unreviewed. Selecting a repository downloads its sole ZIP for inspection. If several ZIPs exist, select one.
 5. To check the workflow without installing anything else, choose Back to GitDeck. To install, choose Install with Decky and confirm in Decky's prompt.
 6. When Decky finishes, reopen GitDeck and choose Check for updates to verify the installed version. A submitted request alone does not establish success.
+
+## Update GitDeck
+
+Install v0.1.3 manually once. On opening the panel, GitDeck checks the latest stable release of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
+
+For maintainers, publish a stable GitHub release tagged vX.Y.Z with the matching GitDeck-vX.Y.Z.zip produced by npm run package. Commits, source archives and prereleases do not trigger updates. GitDeck requires GitHub's SHA-256 asset digest, matching package metadata, the standard GitDeck directory and no extra permission flags. The check verifies package consistency, not publisher identity. Decky handles replacement. A failed installation may need manual recovery.
 
 ## Track an existing copy
 
@@ -29,7 +35,7 @@ Choose Link installed plugin, select the installed name, edit the suggested sear
 
 ## Boundaries of this build
 
-- Public repositories, latest stable release and packaged ZIPs only. Each archive needs one folder containing plugin.json, package.json and dist/index.js. Source builds, remote_binary entries and self-updates are unsupported.
+- Public repositories, latest stable release and packaged ZIPs only. Each archive needs one folder containing plugin.json, package.json and dist/index.js. Source builds, remote_binary entries and third-party replacements of GitDeck are unsupported.
 - Version checks compare numeric tags such as v1.10.0 with package versions. Other formats may require manual comparison. A release tag can differ from the version inside its ZIP.
 - Checks run when the panel mounts, with a 30-minute in-memory release cache. Manual refresh bypasses that cache. Checks run sequentially. GitHub rate limits apply. No unattended installation, scheduled notifications, bulk updates or automatic recovery.
 - Sources persist by plugin name in Decky's GitDeck settings directory. A source is saved before native confirmation. Cancelling can leave that association saved. Only installed plugins appear under Tracked. GitDeck does not change store update settings.
@@ -46,7 +52,7 @@ npm ci --ignore-scripts
 npm run package
 ```
 
-The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.1.2.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
+The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.1.3.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
 
 ## On-device checks still needed
 

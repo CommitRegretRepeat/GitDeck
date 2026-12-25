@@ -16,6 +16,12 @@ const fullNotice = [
   "Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.",
 ];
 
+type SelfUpdate = {
+  version: string;
+  status: string;
+  tag?: string;
+  asset?: { digest: string };
+};
 type Row = {
   name: string;
   version: string;
@@ -57,6 +63,7 @@ function native(action: "install" | "uninstall") {
 }
 
 function Panel() {
+  const [own, setOwn] = useState<SelfUpdate>();
   const [rows, setRows] = useState<Row[]>([]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<string[]>([]);
@@ -93,6 +100,11 @@ function Panel() {
   async function refresh(force = false) {
     setRows(await rpc<Row[]>("inventory"));
     setRows(await rpc<Row[]>("check", { force }));
+    try {
+      setOwn(await rpc<SelfUpdate>("self_check", { force }));
+    } catch (error) {
+      setOwn({version:"", status:"Update check failed. " + String(error)});
+    }
   }
   useEffect(() => {
     void run("Checking installed versions…", () => refresh());
@@ -314,7 +326,7 @@ function Panel() {
         <>
           <PanelSection
             title={
-              "Tracked • " + linked.length + "   Updates • " + updates.length
+              "Tracked • " + linked.length + "   Updates • " + (updates.length + (own?.asset ? 1 : 0))
             }
           >
             {button("Check for updates", () =>
@@ -325,6 +337,20 @@ function Panel() {
                 "Search above to install a plugin or link an existing one below.",
               )}
           </PanelSection>
+          {own && (
+            <PanelSection title={"GitDeck " + own.version}>
+              {note(own.status + (own.tag ? " • " + own.tag : ""))}
+              {own.asset && <>
+                {note("CommitRegretRepeat/GitDeck\nDecky will ask for confirmation and reload GitDeck. Keep a backup of your settings.")}
+                {button("Update GitDeck", () => run("Verifying GitDeck…", async () => {
+                  const install = native("install");
+                  const args = await rpc<unknown[]>("self_install", {tag:own.tag,digest:own.asset?.digest});
+                  await install(...args);
+                  setMessage("Confirm in Decky. Reopen GitDeck after it reloads to verify the version.");
+                }))}
+              </>}
+            </PanelSection>
+          )}
           {linked.map((row) => (
             <PanelSection key={row.name} title={row.name}>
               {note(

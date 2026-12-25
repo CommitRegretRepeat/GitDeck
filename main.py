@@ -18,6 +18,12 @@ import decky
 
 LIMIT = 64 * 1024**2
 API = "https://api.github.com"
+OFFICIAL = "CommitRegretRepeat/GitDeck"
+
+
+class MissingRelease(ValueError):
+    pass
+
 REPO = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}")
 
 
@@ -56,7 +62,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(url, limit=4 * 1024**2):
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.3"})
     try:
         with urllib.request.build_opener(Redirects()).open(req, timeout=20) as res:
             data = res.read(limit + 1)
@@ -64,7 +70,7 @@ def fetch(url, limit=4 * 1024**2):
         if err.code in (403, 429):
             raise ValueError("GitHub refused the request. Check rate limits and retry later.")
         if err.code == 404:
-            raise ValueError("Repository or stable release unavailable.")
+            raise MissingRelease("Repository or stable release unavailable.")
         raise ValueError(f"GitHub returned HTTP {err.code}.")
     if len(data) > limit:
         raise ValueError("Download exceeds the size limit.")
@@ -85,6 +91,8 @@ def lookup(query):
 def release(repo):
     repo = repository(repo)
     data = json.loads(fetch(f"{API}/repos/{repo}/releases/latest"))
+    if data.get("draft") or data.get("prerelease"):
+        raise MissingRelease("No stable release available.")
     files = []
     for item in data["assets"]:
         if item["name"].lower().endswith(".zip") and item["state"] == "uploaded":
@@ -97,7 +105,7 @@ def valid_name(name):
     return isinstance(name, str) and re.fullmatch(r"[\w][\w .()+-]{0,99}", name) and name == name.strip()
 
 
-def inspect_zip(data):
+def inspect_zip(data, *, self_version=None):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
         if not 0 < len(entries) <= 4096 or sum(i.file_size for i in entries) > 256 * 1024**2:
@@ -125,8 +133,14 @@ def inspect_zip(data):
         name, version = manifest.get("name"), package.get("version")
         if not valid_name(name) or not isinstance(version, str) or not version or len(version) > 80:
             raise ValueError("Invalid plugin name or version.")
-        if name.casefold() == "gitdeck" or folder.casefold() == "gitdeck":
-            raise ValueError("GitDeck cannot replace itself.")
+        if self_version is not None:
+            if (name != "GitDeck" or folder != "GitDeck" or version != self_version
+                    or package.get("name") != "gitdeck" or package.get("type") != "module"
+                    or manifest.get("flags") != [] or manifest.get("api_version") != 1
+                    or not archive.getinfo("GitDeck/main.py").file_size):
+                raise ValueError("Unexpected GitDeck package, version or permissions.")
+        elif name.casefold() == "gitdeck" or folder.casefold() == "gitdeck":
+            raise ValueError("Use the GitDeck update section for self-updates.")
         if not isinstance(manifest.get("flags"), list) or not isinstance(manifest.get("author"), str):
             raise ValueError("Invalid Decky manifest.")
         if package.get("remote_binary"):
@@ -152,6 +166,7 @@ class Plugin:
         self.lock = asyncio.Lock()
         self.releases = {}
         self.staged = {}
+        self.self_result = None
         self.links = json.loads(self.state.read_text()) if self.state.exists() else {}
         self._clean()
 
@@ -214,17 +229,78 @@ class Plugin:
         row = self._target(info, expected)
         if row and row["repo"] and row["repo"].lower() != repo.lower():
             raise ValueError("Unlink the previous repository first.")
-        self._clean()
-        path = self.cache / ("gitdeck-" + digest + ".zip")
-        if sum(p.stat().st_size for p in self.cache.glob("gitdeck-*.zip") if p != path) + len(data) > 256 * 1024**2:
-            raise ValueError("Staging area full. Packages expire after 24 hours.")
-        save(path, data)
+        self._stage(data, digest)
         info.update(repo=repo, digest=digest, verified=bool(asset["digest"]), tag=rel["tag"],
                     current=row["version"] if row else "", file=asset["file"])
         self.staged[digest] = info
         return info
 
+    def _stage(self, data, digest):
+        self._clean()
+        path = self.cache / ("gitdeck-" + digest + ".zip")
+        if sum(p.stat().st_size for p in self.cache.glob("gitdeck-*.zip") if p != path) + len(data) > 256 * 1024**2:
+            raise ValueError("Staging area full. Packages expire after 24 hours.")
+        save(path, data)
+        return path
+
+    def _self_check(self, force=False):
+        # Keep the official source separate from user-managed plugin links.
+        now = time.monotonic()
+        if not force and self.self_result and now - self.self_result[0] < 1800:
+            return self.self_result[1]
+        self.self_result = None
+        folder = Path(decky.DECKY_PLUGIN_DIR)
+        installed = json.loads((folder / "package.json").read_text())["version"]
+        result = dict(version=installed, status="No public stable release found")
+        try:
+            rel = release(OFFICIAL)
+        except MissingRelease:
+            rel = None
+        if rel:
+            tag = rel["tag"]
+            result.update(tag=tag, status=status(installed, tag))
+            if result["status"] == "Update available":
+                version = tag.removeprefix("v")
+                filename = f"GitDeck-v{version}.zip"
+                url = f"https://github.com/{OFFICIAL}/releases/download/{tag}/{filename}"
+                matches = [a for a in rel["files"] if a["file"] == filename and a["url"] == url]
+                if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+                    result["status"] = "Unsupported GitDeck release tag"
+                elif len(matches) != 1 or not 0 < matches[0]["size"] <= LIMIT:
+                    result["status"] = "No compatible GitDeck ZIP"
+                elif not re.fullmatch(r"sha256:[0-9a-f]{64}", matches[0]["digest"] or ""):
+                    result["status"] = "Missing GitHub SHA-256"
+                elif folder.name != "GitDeck" or folder.is_symlink():
+                    result["status"] = "Nonstandard install folder. Update manually."
+                else:
+                    result["asset"] = matches[0]
+        self.self_result = (now, result)
+        return result
+
+    def _self_install(self, args):
+        previous = self.self_result
+        if not previous or not previous[1].get("asset"):
+            raise ValueError("Check for GitDeck updates first.")
+        result = self._self_check(force=True)
+        asset = result.get("asset")
+        if (not asset or result != previous[1] or args.get("tag") != result["tag"]
+                or args.get("digest") != asset["digest"]):
+            raise ValueError("Release changed. Check for updates again.")
+        data = fetch(asset["url"], LIMIT)
+        digest = hashlib.sha256(data).hexdigest()
+        if len(data) != asset["size"] or "sha256:" + digest != asset["digest"]:
+            raise ValueError("GitDeck download size or checksum mismatch.")
+        version = result["tag"].removeprefix("v")
+        inspect_zip(data, self_version=version)
+        path = self._stage(data, digest)
+        # Loader reads the staged ZIP before it unloads this plugin.
+        return ["file://" + str(path), "GitDeck", version, digest, 2]
+
     def _dispatch(self, action, args):
+        if action == "self_check":
+            return self._self_check(args.get("force", False))
+        if action == "self_install":
+            return self._self_install(args)
         if action == "inventory":
             return self._inventory()
         if action == "search":

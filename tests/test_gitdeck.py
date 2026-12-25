@@ -135,3 +135,81 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     def test_asset_choice(self):
         self.asset["name"]="Source.tar.gz"
         self.assertFalse(main.release("o/r")["files"])
+
+    def own_release(self, flags=None, version="1.10.0"):
+        directory = Path(decky.DECKY_PLUGIN_DIR)
+        directory.mkdir()
+        (directory / "package.json").write_text('{"version":"1.9.0"}')
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as z:
+            z.writestr("GitDeck/plugin.json", json.dumps(dict(
+                name="GitDeck", author="Test", api_version=1, flags=flags or [])))
+            z.writestr("GitDeck/package.json", json.dumps(dict(
+                name="gitdeck", type="module", version=version)))
+            z.writestr("GitDeck/main.py", "# Test")
+            z.writestr("GitDeck/dist/index.js", "export default {}")
+        self.data = raw.getvalue()
+        self.asset.update(name="GitDeck-v1.10.0.zip", size=len(self.data),
+            browser_download_url="https://github.com/CommitRegretRepeat/GitDeck/releases/download/v1.10.0/GitDeck-v1.10.0.zip",
+            digest="sha256:" + hashlib.sha256(self.data).hexdigest())
+        return dict(tag="v1.10.0", digest=self.asset["digest"])
+
+    def test_self_handoff(self):
+        args = self.own_release()
+        self.plugin.links["Demo"] = "o/r"
+        self.assertEqual(self.plugin._dispatch("self_check", {})["status"], "Update available")
+        result = self.plugin._dispatch("self_install", args)
+        self.assertEqual(result[1:], ["GitDeck","1.10.0",args["digest"][7:],2])
+        self.assertEqual(Path(result[0][7:]).read_bytes(), self.data)
+        self.assertEqual(self.plugin.links, {"Demo":"o/r"})
+
+    def test_self_missing_release(self):
+        self.own_release()
+        with patch.object(main, "release", side_effect=main.MissingRelease()) as get:
+            self.assertNotIn("asset", self.plugin._self_check())
+            self.plugin._self_check()
+            get.assert_called_once_with("CommitRegretRepeat/GitDeck")
+            self.plugin._self_check(True)
+            self.assertEqual(get.call_count, 2)
+
+    def test_self_refuse_foreign_asset(self):
+        self.own_release()
+        self.asset["browser_download_url"] = "https://github.com/other/GitDeck/releases/download/v1.10.0/GitDeck-v1.10.0.zip"
+        self.assertNotIn("asset", self.plugin._self_check())
+
+    def test_self_missing_digest(self):
+        self.own_release()
+        self.asset["digest"] = None
+        self.assertNotIn("asset", self.plugin._self_check())
+
+    def test_self_changed_release(self):
+        args = self.own_release()
+        self.plugin._self_check()
+        self.asset["id"] += 1
+        with self.assertRaises(ValueError):
+            self.plugin._self_install(args)
+
+    def test_self_wrong_version(self):
+        args = self.own_release(version="1.8.0")
+        self.plugin._self_check()
+        with self.assertRaises(ValueError):
+            self.plugin._self_install(args)
+
+    def test_self_root(self):
+        args = self.own_release(flags=["root"])
+        self.plugin._self_check()
+        with self.assertRaises(ValueError):
+            self.plugin._self_install(args)
+
+    def test_self_tampered_download(self):
+        args = self.own_release()
+        self.plugin._self_check()
+        self.data = b"X" + self.data[1:]
+        with self.assertRaises(ValueError):
+            self.plugin._self_install(args)
+
+    def test_self_current_or_ahead(self):
+        self.own_release()
+        for version in ("1.10.0","1.11.0"):
+            (Path(decky.DECKY_PLUGIN_DIR)/"package.json").write_text(json.dumps(dict(version=version)))
+            self.assertNotIn("asset", self.plugin._self_check(True))

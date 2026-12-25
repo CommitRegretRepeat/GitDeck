@@ -213,3 +213,46 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         for version in ("1.10.0","1.11.0"):
             (Path(decky.DECKY_PLUGIN_DIR)/"package.json").write_text(json.dumps(dict(version=version)))
             self.assertNotIn("asset", self.plugin._self_check(True))
+
+    async def test_channel_persists_and_invalidates_cached_update(self):
+        args = self.own_release()
+        self.assertEqual(self.plugin._dispatch("self_channel", {}), "stable")
+        self.plugin._self_check()
+        self.plugin._dispatch("self_channel", {"channel":"preview"})
+        with self.assertRaises(ValueError):
+            self.plugin._self_install(args)
+        fresh = main.Plugin()
+        await fresh._main()
+        self.assertEqual(fresh.channel, "preview")
+        with self.assertRaises(ValueError):
+            fresh._dispatch("self_channel", {"channel":"unknown"})
+
+    def test_preview_handoff_and_no_drafts(self):
+        args = self.own_release()
+        self.plugin._dispatch("self_channel", {"channel":"preview"})
+        records = [
+            dict(tag_name="v2.0.0", draft=True, assets=[]),
+            dict(tag_name="v1.9.9", prerelease=False, assets=[]),
+            dict(tag_name="v1.10.0", prerelease=True, assets=[self.asset])]
+        def fake(url,*rest):
+            if url.endswith(".zip"):
+                return self.data
+            self.assertEqual(url, main.API+"/repos/CommitRegretRepeat/GitDeck/releases?per_page=100")
+            return json.dumps(records)
+        with patch.object(main,"fetch",fake):
+            self.assertTrue(self.plugin._self_check()["preview"])
+            self.assertEqual(self.plugin._self_install(args)[2], "1.10.0")
+            records.append(dict(tag_name="v1.10.1", prerelease=False, assets=[]))
+            self.assertFalse(self.plugin._self_check(True)["preview"])
+
+    def test_stable_excludes_previews_and_no_downgrade(self):
+        self.own_release()
+        with patch.object(main, "fetch", return_value=json.dumps(dict(
+                tag_name="v1.10.0", prerelease=True, assets=[self.asset]))):
+            self.assertNotIn("asset", self.plugin._self_check())
+        (Path(decky.DECKY_PLUGIN_DIR)/"package.json").write_text('{"version":"1.11.0-rc.1"}')
+        self.assertEqual(self.plugin._self_check(True)["status"], "Ahead")
+
+    def test_semver_order(self):
+        versions = ["1.0.0-alpha", "1.0.0-beta", "1.0.0-rc.2", "v1.0.0-rc.10", "1.0.0", "1.1.0-alpha"]
+        self.assertEqual(sorted(reversed(versions), key=main.version_key), versions)

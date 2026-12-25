@@ -18,6 +18,7 @@ const repo = "Demo/Decky";
 const args = ["file:///test.zip", "Demo", "2", "hash", 2];
 const selfArgs = ["file:///gitdeck.zip", "GitDeck", "0.1.4", "hash", 2];
 const replies = {
+  self_channel:"stable",
   self_check: {version:"0.1.3",status:"Update available",tag:"v0.1.4",asset:{digest:"sha256:hash"}},
   self_install: selfArgs,
   inventory: [{name:"Demo",version:"1",repo}],
@@ -30,7 +31,8 @@ globalThis.window = {
   __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit:{
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
-      return {_version, callable: route => async action => {
+      return {_version, callable: route => async (action,args) => {
+        if(action==="self_channel" && args.channel) replies.self_channel=args.channel;
         assert.equal(route,"request");
         assert.ok(action in replies);
         return {value:replies[action]};
@@ -72,10 +74,18 @@ async function click(label) {
 render();
 await tick();
 assert.equal(nativeCall,undefined);
+replies.self_check.preview=true;
+await click("Include prereleases");
+assert.equal(replies.self_channel,"preview");
+assert.ok(JSON.stringify(render()).includes("Prerelease"));
+assert.equal(nativeCall,undefined);
 await click("Update GitDeck");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...selfArgs]);
 nativeCall=undefined;
 replies.self_check={version:"0.1.4",status:"Current"};
+await click("Use stable only");
+assert.equal(replies.self_channel,"stable");
+assert.equal(nativeCall,undefined);
 await click("Check for updates");
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
 assertDisclaimerBefore("Review update");

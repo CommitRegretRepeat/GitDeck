@@ -86,7 +86,7 @@ def github_context():
 
 
 def fetch(url, limit=4 * 1024**2):
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.4"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.5"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -126,12 +126,37 @@ def release(repo):
     data = json.loads(fetch(f"{API}/repos/{repo}/releases/latest"))
     if data.get("draft") or data.get("prerelease"):
         raise MissingRelease("No stable release available.")
+    return release_files(repo, data)
+
+
+def release_files(repo, data):
     files = []
     for item in data["assets"]:
         if item["name"].lower().endswith(".zip") and item["state"] == "uploaded":
             files.append(dict(id=item["id"], file=item["name"], size=item["size"],
                               url=item["browser_download_url"], digest=item.get("digest")))
     return dict(repo=repo, tag=data["tag_name"], files=files)
+
+
+def version_key(tag):
+    # Numeric core, then SemVer prerelease identifiers. A final release sorts last.
+    match = re.fullmatch(r"v?([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?", tag)
+    if not match or len(tag) > 80:
+        return None
+    core, suffix = match.groups()
+    parts = tuple((0, int(x)) if x.isdigit() else (1, x) for x in suffix.split(".")) if suffix else ()
+    return numeric(core), not suffix, parts
+
+
+def preview_release():
+    records = json.loads(fetch(f"{API}/repos/{OFFICIAL}/releases?per_page=100"))
+    candidates = [r for r in records if not r.get("draft") and version_key(r["tag_name"])]
+    if not candidates:
+        raise MissingRelease("No published GitDeck releases found.")
+    best = max(candidates, key=lambda r: (version_key(r["tag_name"]), not r.get("prerelease")))
+    result = release_files(OFFICIAL, best)
+    result["preview"] = bool(best.get("prerelease") or "-" in best["tag_name"])
+    return result
 
 
 def valid_name(name):
@@ -200,6 +225,10 @@ class Plugin:
         self.releases = {}
         self.staged = {}
         self.self_result = None
+        self.preference = self.state.with_name("update-channel.txt")
+        self.channel = "stable"
+        if self.preference.exists() and self.preference.read_bytes() == b"preview":
+            self.channel = "preview"
         self.links = json.loads(self.state.read_text()) if self.state.exists() else {}
         self._clean()
 
@@ -284,20 +313,30 @@ class Plugin:
         self.self_result = None
         folder = Path(decky.DECKY_PLUGIN_DIR)
         installed = json.loads((folder / "package.json").read_text())["version"]
-        result = dict(version=installed, status="No public stable release found")
+        result = dict(version=installed, channel=self.channel, status="No matching release found")
         try:
-            rel = release(OFFICIAL)
+            rel = preview_release() if self.channel == "preview" else release(OFFICIAL)
         except MissingRelease:
             rel = None
         if rel:
             tag = rel["tag"]
-            result.update(tag=tag, status=status(installed, tag))
+            current, candidate = version_key(installed), version_key(tag)
+            preview = rel.get("preview", False) or "-" in tag
+            result.update(tag=tag, preview=preview)
+            if preview and self.channel == "stable":
+                result["status"] = "No stable release found"
+            elif not current or not candidate:
+                result["status"] = "Unsupported GitDeck version"
+            elif candidate > current:
+                result["status"] = "Update available"
+            else:
+                result["status"] = "Current" if candidate == current else "Ahead"
             if result["status"] == "Update available":
                 version = tag.removeprefix("v")
                 filename = f"GitDeck-v{version}.zip"
                 url = f"https://github.com/{OFFICIAL}/releases/download/{tag}/{filename}"
                 matches = [a for a in rel["files"] if a["file"] == filename and a["url"] == url]
-                if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+                if not version_key(version):
                     result["status"] = "Unsupported GitDeck release tag"
                 elif len(matches) != 1 or not 0 < matches[0]["size"] <= LIMIT:
                     result["status"] = "No compatible GitDeck ZIP"
@@ -330,6 +369,15 @@ class Plugin:
         return ["file://" + str(path), "GitDeck", version, digest, 2]
 
     def _dispatch(self, action, args):
+        if action == "self_channel":
+            if "channel" in args:
+                choice = args["channel"]
+                if choice not in ("stable", "preview"):
+                    raise ValueError("Unknown GitDeck update channel.")
+                save(self.preference, choice.encode())
+                self.channel = choice
+                self.self_result = None
+            return self.channel
         if action == "self_check":
             return self._self_check(args.get("force", False))
         if action == "self_install":

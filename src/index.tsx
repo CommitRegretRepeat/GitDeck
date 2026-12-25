@@ -16,7 +16,9 @@ const fullNotice = [
   "Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.",
 ];
 
+type Channel = "stable" | "preview";
 type SelfUpdate = {
+  preview?: boolean;
   version: string;
   status: string;
   tag?: string;
@@ -63,6 +65,7 @@ function native(action: "install" | "uninstall") {
 }
 
 function Panel() {
+  const [channel, setChannel] = useState<Channel>("stable");
   const [own, setOwn] = useState<SelfUpdate>();
   const [rows, setRows] = useState<Row[]>([]);
   const [query, setQuery] = useState("");
@@ -100,6 +103,11 @@ function Panel() {
   async function refresh(force = false) {
     setRows(await rpc<Row[]>("inventory"));
     setRows(await rpc<Row[]>("check", { force }));
+    await checkSelf(force);
+  }
+  async function checkSelf(force: boolean, choice?: Channel) {
+    setOwn(undefined);
+    setChannel(await rpc<Channel>("self_channel", choice ? {channel:choice} : {}));
     try {
       setOwn(await rpc<SelfUpdate>("self_check", { force }));
     } catch (error) {
@@ -339,7 +347,15 @@ function Panel() {
           </PanelSection>
           {own && (
             <PanelSection title={"GitDeck " + own.version}>
-              {note(own.status + (own.tag ? " • " + own.tag : ""))}
+              {note(channel === "preview" ? "Update channel • Stable + prereleases" : "Update channel • Stable only")}
+              {button(
+                channel === "preview" ? "Use stable only" : "Include prereleases",
+                () => run("Checking GitDeck releases…", () =>
+                  checkSelf(true, channel === "preview" ? "stable" : "preview")
+                ),
+              )}
+              {note(own.status + (own.tag ? " • " + own.tag : "") + (own.preview ? " • Prerelease" : ""))}
+              {own.preview && own.asset && note("This is a test build. Switching to stable later will not downgrade GitDeck.")}
               {own.asset && <>
                 {note("CommitRegretRepeat/GitDeck\nDecky will ask for confirmation and reload GitDeck. Keep a backup of your settings.")}
                 {button("Update GitDeck", () => run("Verifying GitDeck…", async () => {

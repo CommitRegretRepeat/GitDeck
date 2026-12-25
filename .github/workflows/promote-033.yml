@@ -1,0 +1,26 @@
+name: Promote GitDeck v0.3.3
+on:
+  push:
+    branches: [main]
+    paths: ['releases/stable/v0.3.3.md']
+permissions:
+  contents: write
+jobs:
+  promote:
+    if: github.repository == 'CommitRegretRepeat/GitDeck' && github.event.before == 'dad90fec54112159c3dd5b5421f294c3083236a1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify the tested asset and promote it without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/{owner}/{repo}/commits/v0.3.3 --jq .sha)" = dad90fec54112159c3dd5b5421f294c3083236a1
+          test "$(gh api repos/{owner}/{repo}/releases/tags/v0.3.3 --jq .id)" = 497208095
+          gh release download v0.3.3 --pattern GitDeck-v0.3.3.zip
+          echo '647bc3a2f81224e25dbd7b5ffa0798707eefa7132114ac8e53bb2cee6499edcc  GitDeck-v0.3.3.zip' | sha256sum -c -
+          gh release edit v0.3.3 --prerelease=false --latest --notes-file releases/stable/v0.3.3.md

@@ -1,0 +1,11 @@
+GitDeck software licence
+
+Copyright (c) 2026 CommitRegretRepeat. All rights reserved.
+
+You may download, install and use GitDeck free of charge, including making copies necessary to install and run it. No other permission to reproduce, modify, redistribute, sublicense or sell GitDeck is granted by this licence.
+
+This licence applies only to original GitDeck code and materials. It does not restrict rights granted by applicable law, separate platform terms or third-party licences. In particular, you may modify the work for your own use and reverse engineer it to debug modifications to the extent required by the GNU Lesser General Public License for the included library.
+
+GitDeck uses @decky/api under the GNU Lesser General Public License version 2.1. See notices/decky-api.txt. The Decky plugin template is covered by the BSD 3-Clause terms in notices/template.txt. These components retain their own licences. Plugins obtained through GitDeck are separate works.
+
+GitDeck is supplied as is, subject to the warranty, liability and mandatory rights provisions in DISCLAIMER.md.

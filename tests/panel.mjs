@@ -6,7 +6,9 @@ let cursor, mounted = false, nativeCall;
 const jsx = (type, props) => ({type, props});
 globalThis.SP_JSX = {jsx, jsxs:jsx, Fragment:"fragment"};
 import {afterPatch} from "../node_modules/@decky/ui/dist/utils/patcher.js";
-globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="afterPatch"?afterPatch:key});
+let external, accepted=false, scans=0;
+const navigation={NavigateToExternalWeb:url=>external=url};
+globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="Navigation"?navigation:key==="afterPatch"?afterPatch:key});
 globalThis.SP_REACT = {
   useRef(initial) {
     const i = cursor++;
@@ -46,6 +48,15 @@ globalThis.window = {
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
+        if(action==="terms")return {value:accepted};
+        if(action==="accept_terms"){
+          assert.match(args.document,/^[a-f0-9]{64}$/);
+          assert.equal(args.agree,true);
+          return {value:accepted=true};
+        }
+        if(!accepted && action==="scan" && args.scheduled)return {value:null};
+        assert.ok(accepted,action);
+        if(["install","self_install"].includes(action)) assert.equal(args.confirmed,true);
         if(action==="downloads"){Object.assign(cache.policy,args);return {value:cache};}
         if(action==="clear_cache"){cache.count=0;return {value:cache};}
         if(action==="settle"){settlements.push(args);return {value:true};}
@@ -57,6 +68,7 @@ globalThis.window = {
         if(action==="preferences") return {value:Object.assign(settings,args)};
         if(action==="ack") { acknowledged=args.keys; return {value:true}; }
         if(action==="scan") {
+          scans++;
           const failed=replies.self_check instanceof Error;
           return {value:{rows:replies.check, own:failed?{status:"Offline"}:replies.self_check,
             complete:!failed, settings, alerts:args.scheduled?queued:[], channel:replies.self_channel}};
@@ -104,11 +116,11 @@ function buttons(){
   return render().filter(n=>n.type==="ButtonItem").map(labelOf);
 }
 function assertNoFooter(){
-  assert.ok(!render().some(n=>n.type==="ButtonItem" && labelOf(n)==="Full disclaimer"));
+  assert.ok(!render().some(n=>n.type==="ButtonItem" && labelOf(n)==="Disclaimer & Terms"));
 }
 function assertFooter(){
   const nodes=render();
-  assert.equal(buttons().at(-1),"Full disclaimer");
+  assert.equal(buttons().at(-1),"Disclaimer & Terms");
   assert.ok(nodes.some(n=>n.type==="svg" && n.props["aria-hidden"]));
   assert.ok(!JSON.stringify(nodes).includes("at your own risk"));
 }
@@ -126,6 +138,27 @@ async function chooseOption(label,data){
   menu.props.onChange(entry);
   await tick();
 }
+render();
+await tick();
+await poll();
+assert.equal(scans,0);
+assert.equal(notices.length,0);
+const toggle=()=>render().find(n=>n.type==="ToggleField").props;
+const accept=()=>render().find(n=>n.props.children==="Accept and Continue").props;
+assert.equal(toggle().checked,false);
+assert.ok(accept().disabled);
+await click("Read Disclaimer & Terms");
+assert.ok(JSON.stringify(render()).includes("GitDeck software licence"));
+await click("Back");
+toggle().onChange(true);
+await click("Decline");
+assert.deepEqual(buttons(),["Review terms"]);
+await click("Review terms");
+assert.ok(accept().disabled);
+assert.equal(scans,0);
+toggle().onChange(true);
+await click("Accept and Continue");
+assert.equal(scans,1);
 queued=[{key:"one",name:"Demo",tag:"v2"},{key:"two",name:"GitDeck",tag:"v0.1.4"}];
 await poll();
 assert.equal(notices.length,1);
@@ -134,9 +167,9 @@ assert.equal(notices[0].playSound,false);
 queued=[];
 render();
 await tick();
-assert.deepEqual(buttons(),["Discover","Library","Updates","Settings","Full disclaimer"]);
+assert.deepEqual(buttons(),["Discover","Library","Updates","Settings","Disclaimer & Terms"]);
 assertFooter();
-await click("Full disclaimer");
+await click("Disclaimer & Terms");
 assertNoFooter();
 const region=render().find(n=>n.props.role==="region");
 assert.equal(region.props.style.overflowY,"auto");
@@ -148,12 +181,12 @@ await click("Scroll up");
 assert.equal(box.scrollTop,0);
 const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
 for (const clause of ["developers, maintainers and contributors", "elevated permissions",
-    "To the extent permitted by law", "Australian Consumer Law"]) {
+    "applicable law", "mandatory protections"]) {
   assert.ok(fullText.includes(clause), clause);
 }
 assert.equal(nativeCall,undefined);
 await click("Back");
-assert.ok(!JSON.stringify(render()).includes("Australian Consumer Law"));
+assert.ok(!JSON.stringify(render()).includes("mandatory protections"));
 assertFooter();
 await click("Settings");
 assertNoFooter();
@@ -192,6 +225,12 @@ assert.ok(JSON.stringify(render()).includes("Prerelease"));
 assert.ok(buttons().includes("Demo") && !buttons().includes("Second"));
 assert.equal(nativeCall,undefined);
 await click("Update GitDeck");
+assert.equal(nativeCall,undefined);
+assert.ok(JSON.stringify(render()).includes("incomplete, experimental"));
+await click("Cancel");
+assert.equal(nativeCall,undefined);
+await click("Update GitDeck");
+await click("Confirm GitDeck update");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...selfArgs]);
 assert.equal(settlements.length,0);
 window.DeckyBackend.call("utilities/cancel_plugin_install","other");
@@ -224,7 +263,11 @@ assertNoFooter();
 await click("Demo");
 assertNoFooter();
 assert.equal(nativeCall,undefined);
-await click("Review replacement in Decky");
+assert.ok(JSON.stringify(render()).includes("new security or compatibility risks"));
+await click("View Repository");
+assert.equal(external,"https://github.com/"+repo);
+assert.equal(nativeCall,undefined);
+await click("Confirm replacement");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...args]);
 window.DeckyBackend.call("utilities/confirm_plugin_install","request1");
 await tick();
@@ -274,7 +317,9 @@ await click(repo);
 assertNoFooter();
 await click("Demo.zip");
 assertNoFooter();
-await click("Back");
+assert.ok(buttons().includes("Install Anyway"));
+assert.ok(JSON.stringify(render()).includes("Unverified third-party software"));
+await click("Cancel");
 assert.equal(nativeCall,undefined);
 console.log("Panel smoke test passed: search, ZIP review, update handoff and removal cancellation.");
 

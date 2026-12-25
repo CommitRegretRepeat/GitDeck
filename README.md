@@ -1,9 +1,9 @@
-# GitDeck 0.2.4
+# GitDeck 0.3.0
 
 An experimental Decky plugin for finding GitHub release ZIPs and checking installed versions from Gaming Mode. The backend uses Python and Decky's bundled libraries. GitDeck requests no root flag.
 
 > [!IMPORTANT]
-> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.2.4.zip** for this version. Leave it zipped.
+> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.3.0.zip** for this version. Leave it zipped.
 >
 > **Source code (zip)** and **Code → Download ZIP** omit the compiled interface. Installing either can cause a “Failed to fetch dynamically imported module” error. If that happens, install the packaged ZIP from Assets.
 
@@ -16,34 +16,32 @@ An experimental Decky plugin for finding GitHub release ZIPs and checking instal
 | Updates | Check all tracked plugins. A highlighted GitDeck update appears above the pending plugin list. |
 | Settings | Select GitDeck’s channel, choose a check interval, manage notifications and open download settings. |
 
-Use the blue left arrow on **Back** or the controller’s B button to return. The **Full disclaimer** button appears only at the bottom of the GitDeck home page. Swipe the text or use **Scroll down** and **Scroll up** to read it.
+Use the blue left arrow on **Back** or the controller’s B button to return. The **Disclaimer & Terms** button appears only at the bottom of the GitDeck home page. Swipe the text or use **Scroll down** and **Scroll up** to read it.
 
-## Plugin risks and liability
+## Disclaimer and terms
 
-Use third-party plugins at your own risk. GitDeck does not endorse them. A matching checksum does not prove safety. Plugins can contain malware, expose private data, cause data loss or conflict with other software. Check the source and back up your data first.
+Third-party plugins can run with elevated permissions, compromise accounts or cause data loss. A checksum does not establish safety. Review each source and back up your data. An update can introduce new risks.
 
-GitDeck helps you find and manage plugins. Its developers, maintainers and contributors do not control third-party repositories, releases or plugins. Search results, version labels and package checks are not security reviews. A trusted source can change or be compromised.
+Read the [complete disclaimer and terms](DISCLAIMER.md) and [GitDeck licence](LICENSE). GitDeck is free to install and use. CommitRegretRepeat reserves all other rights in the original code, subject to applicable law and third-party licences. See [security reporting](SECURITY.md) for sensitive issues.
 
-Downloading, installing, updating or removing plugins can introduce malicious files, run code with elevated permissions, change settings, damage files or disrupt your device. Unexpected plugin behaviour and conflicts may affect games, accounts or other plugins. Recovery is not guaranteed.
+On first use, including after upgrading from earlier versions, read the terms and use the agreement toggle to enable **Accept and Continue**. Declining leaves GitDeck inactive, including scheduled checks. Select **Review terms** to reconsider. The terms and licence work offline.
 
-GitDeck is experimental and provided as is. Subject to applicable law, its developers, maintainers and contributors make no warranty of security, compatibility, accuracy or uninterrupted operation. To the extent permitted by law, they accept no liability for loss or damage caused by third-party content or services outside their control.
-
-Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited.
+GitDeck keeps the acceptance flag, terms version, document checksum and UTC timestamp in `acceptance.json` in its Decky settings directory. The record stays on your device across ordinary updates. Missing, outdated or invalid records require acceptance again. Changes to the bundled agreement or licence invalidate older acceptance records.
 
 ## Install and try
 
-1. Copy GitDeck-v0.2.4.zip to Downloads on your Deck. Leave the ZIP intact.
+1. Copy GitDeck-v0.3.0.zip to Downloads on your Deck. Leave the ZIP intact.
 2. In Decky settings, enable Developer Mode. Open Developer and choose Install from ZIP. Select the release ZIP and confirm.
-3. Open GitDeck in Quick Access and select **Discover**. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
+3. Open GitDeck in Quick Access, review and accept the terms if you agree, then select **Discover**. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
 4. Check the owner, plugin name, package version and root flag. Search results are unreviewed. Selecting a repository downloads its sole ZIP for inspection. If several ZIPs exist, select one.
-5. To check the workflow without installing anything else, choose **Back**. To install, choose Install with Decky and confirm in Decky's prompt.
+5. To check the workflow without installing anything else, choose **Back**. To install, choose **Install Anyway** or **Confirm replacement** and confirm in Decky's prompt.
 6. When Decky finishes, reopen GitDeck and choose **Updates → Check for updates** to verify the installed version. A submitted request alone does not establish success.
 
 ## Update GitDeck
 
-If v0.1.3 reports a certificate error, install GitDeck-v0.2.4.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
+If v0.1.3 reports a certificate error, install GitDeck-v0.3.0.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
 
-On v0.1.5 through v0.1.8, enable **Include prereleases** and choose **Check for updates**. On v0.2.0 and later, use **Settings → GitDeck update channel** and **Updates → Check for updates**. On opening the panel, GitDeck checks the selected release channel of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
+On v0.1.5 through v0.1.8, enable **Include prereleases** and choose **Check for updates**. On v0.2.0 and later, use **Settings → GitDeck update channel** and **Updates → Check for updates**. After acceptance, on opening the panel, GitDeck checks the selected release channel of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it, review the source and versions, choose **Confirm GitDeck update** and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
 
 **Stable only** is the default. Select **Stable + prereleases** to compare the newest 100 published release entries and offer the highest supported version, including stable builds. Drafts are ignored. A release marked as a prerelease can use a normal tag such as v0.2.0 or a version such as v0.2.0-rc.1. The package version and asset name must match the tag without its leading v. A final version supersedes its release candidate. Promoting the same numeric version does not reinstall it.
 
@@ -88,7 +86,7 @@ Each plugin page has an independent **Plugin update channel**. Existing and new 
 
 - For third-party plugins, public repositories and packaged ZIPs only. Discover uses stable releases. Each archive needs one folder containing plugin.json, package.json and dist/index.js. Source builds, remote_binary entries and third-party replacements of GitDeck are unsupported.
 - Version checks compare numeric tags such as v1.10.0 with package versions. Other formats may require manual comparison. A release tag can differ from the version inside its ZIP.
-- Checks run when the panel mounts, with a 30-minute in-memory release cache. Manual refresh bypasses that cache. Checks run sequentially. GitHub rate limits apply. No unattended installation, bulk updates or automatic recovery.
+- After acceptance, checks run when the panel mounts, with a 30-minute in-memory release cache. Manual refresh bypasses that cache. Checks run sequentially. GitHub rate limits apply. No unattended installation, bulk updates or automatic recovery.
 - Sources persist by plugin name in Decky's GitDeck settings directory. A source is saved before native confirmation. Cancelling can leave that association saved. Only installed plugins appear under Tracked. GitDeck does not change store update settings.
 - Downloads are limited to 64 MiB, 4096 entries and 256 MiB expanded. The staging area under Decky's GitDeck data directory is capped at 256 MiB. ZIPs older than 24 hours are cleared when idle at startup, on scheduled maintenance and before staging. Reopen a stale preview before confirming.
 - GitDeck checks ZIP structure and GitHub's SHA-256 when supplied. A matching hash cannot establish author trust. Plugins may execute code and uninstall hooks. Back up important settings before replacing anything. Restoring a saved version is manual.
@@ -103,12 +101,19 @@ npm ci --ignore-scripts
 npm run package
 ```
 
-The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.2.4.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
+The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.3.0.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
 
-## On-device checks for v0.2.4
+## On-device checks for v0.3.0
 
-1. Upgrade from v0.1.8 and verify that existing sources and GitDeck’s own channel persist.
+1. Upgrade from v0.2.4 and verify that existing sources and GitDeck’s own channel persist.
 2. Open plugin pages from Library with the D-pad and touch. Check long names and Back navigation.
 3. Change one plugin to Stable + prereleases. Confirm the other plugins and GitDeck retain their channels after a restart.
 4. Pause tracking, check the Updates page and resume tracking. Verify that a pending GitDeck update has its own highlighted section.
-5. Open the amber warning button on Home. Scroll down to Australian Consumer Law and back up using the buttons and touch. Return with Back. Confirm the button is absent on all other pages.
+5. Open the amber warning button on Home. Scroll down to the end of the licence and back up using the buttons and touch. Return with Back. Confirm the button is absent on all other pages.
+
+6. Decline on a fresh installation, then reopen the terms. Verify the toggle starts off and only explicit acceptance enables the plugin. Reopen GitDeck to confirm the prompt stays dismissed.
+7. Open a package review, inspect the repository and cancel. Repeat for a plugin replacement and GitDeck self-update. No Decky prompt should open until confirmation.
+
+## Maintaining the terms
+
+Edit DISCLAIMER.md and increment its version line for material changes. Keep previous versions in Git history. The build embeds the terms and licence into the panel and verifies their combined checksum against the packaged files. Release archives include the Decky template notice, the library licence and the bundled @decky/api source. To rebuild with a modified library for local use, follow the development instructions, replacing the library in node_modules after npm ci and before building.

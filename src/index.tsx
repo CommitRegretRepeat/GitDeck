@@ -3,6 +3,8 @@ import {
   afterPatch,
   ButtonItem,
   DropdownItem,
+  Navigation,
+  ToggleField,
   Focusable,
   PanelSection,
   PanelSectionRow,
@@ -10,14 +12,12 @@ import {
 } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 
-const disclaimer =
-  "Use third-party plugins at your own risk. GitDeck does not endorse them. A matching checksum does not prove safety. Plugins can contain malware, expose private data, cause data loss or conflict with other software. Check the source and back up your data first.";
-const fullNotice = [
-  "GitDeck helps you find and manage plugins. Its developers, maintainers and contributors do not control third-party repositories, releases or plugins. Search results, version labels and package checks are not security reviews. A trusted source can change or be compromised.",
-  "Downloading, installing, updating or removing plugins can introduce malicious files, run code with elevated permissions, change settings, damage files or disrupt your device. Unexpected plugin behaviour and conflicts may affect games, accounts or other plugins. Recovery is not guaranteed.",
-  "GitDeck is experimental and provided as is. Subject to applicable law, its developers, maintainers and contributors make no warranty of security, compatibility, accuracy or uninterrupted operation. To the extent permitted by law, they accept no liability for loss or damage caused by third-party content or services outside their control.",
-  "Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.",
-];
+declare const fullNotice: string[];
+declare const termsDocument: string;
+const previewWarning =
+  "Prereleases may be incomplete, experimental or unstable. Stable only is recommended.";
+const risks =
+  "Third-party plugins can run malicious code with elevated permissions, expose private data, damage your system or cause data loss. Review the source and back up your data.";
 
 declare const installedVersion: string;
 type Channel = "stable" | "preview";
@@ -268,6 +268,11 @@ function Panel() {
   const [remove, setRemove] = useState<Row>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [consent, setConsent] = useState<
+    "loading" | "review" | "declined" | "accepted"
+  >("loading");
+  const [agree, setAgree] = useState(false);
+  const [selfReview, setSelfReview] = useState<SelfUpdate>();
   const [expanded, setExpanded] = useState(false);
 
   const reader = useRef<HTMLDivElement>(null);
@@ -326,10 +331,29 @@ function Panel() {
       setPrefs(await rpc<Preferences>("preferences", change));
     });
   }
+  async function checkTerms(accept = false) {
+    if (accept && !agree) return;
+    await run(accept ? "Saving acceptance…" : "Checking terms…", async () => {
+      const valid = await rpc<boolean>(accept ? "accept_terms" : "terms", {
+        document: termsDocument,
+        agree: accept,
+      });
+      if (valid !== true) {
+        setConsent("review");
+        if (accept)
+          throw Error(
+            "Could not verify local acceptance. Check the system clock.",
+          );
+        return;
+      }
+      setConsent("accepted");
+      await refresh();
+    });
+  }
   useEffect(() => {
     subscribers.add(applyScan);
     cacheListeners.add(updateCache);
-    void run("Checking installed versions…", () => refresh());
+    void checkTerms();
     return () => {
       subscribers.delete(applyScan);
       cacheListeners.delete(updateCache);
@@ -395,6 +419,7 @@ function Panel() {
   function back() {
     if (busy) return;
     if (expanded) return setExpanded(false);
+    if (selfReview) return setSelfReview(undefined);
     if (remove) return setRemove(undefined);
     if (preview || release) {
       if (preview)
@@ -427,16 +452,19 @@ function Panel() {
     change: (choice: Channel) => void,
   ) {
     return (
-      <PanelSectionRow>
-        <DropdownItem
-          label={label}
-          layout="below"
-          selectedOption={selected}
-          rgOptions={choices}
-          disabled={!!busy}
-          onChange={(option) => change(option.data)}
-        />
-      </PanelSectionRow>
+      <>
+        <PanelSectionRow>
+          <DropdownItem
+            label={label}
+            layout="below"
+            selectedOption={selected}
+            rgOptions={choices}
+            disabled={!!busy}
+            onChange={(option) => change(option.data)}
+          />
+        </PanelSectionRow>
+        {selected === "preview" && note(previewWarning)}
+      </>
     );
   }
   function setPlugin(row: Row, patch: { channel?: Channel; paused?: boolean }) {
@@ -449,17 +477,30 @@ function Panel() {
       await refresh();
     });
   }
+  function viewRepository(repo: string) {
+    return button("View Repository", () => {
+      try {
+        Navigation.NavigateToExternalWeb("https://github.com/" + repo);
+      } catch {
+        setMessage("Open https://github.com/" + repo);
+      }
+    });
+  }
   const title = expanded
-    ? "Full disclaimer"
-    : remove
-      ? "Confirm removal"
-      : preview
-        ? "Review package"
-        : release
-          ? "Release files"
-          : page === "Plugin"
-            ? selection
-            : page;
+    ? "Disclaimer & Terms"
+    : consent !== "accepted"
+      ? "Welcome to GitDeck"
+      : selfReview
+        ? "Review GitDeck update"
+        : remove
+          ? "Confirm removal"
+          : preview
+            ? "Review package"
+            : release
+              ? "Release files"
+              : page === "Plugin"
+                ? selection
+                : page;
   const canBack = expanded || page !== "GitDeck";
   return (
     <Focusable
@@ -534,9 +575,10 @@ function Panel() {
                   fontSize: 14,
                   lineHeight: 1.45,
                   paddingRight: 8,
+                  overflowWrap: "anywhere",
                 }}
               >
-                {[disclaimer, ...fullNotice].map((paragraph) => (
+                {fullNotice.map((paragraph) => (
                   <p key={paragraph} style={{ margin: "0 0 12px" }}>
                     {paragraph}
                   </p>
@@ -546,6 +588,78 @@ function Panel() {
             {button("Scroll down", () => scrollNotice(1))}
             {button("Scroll up", () => scrollNotice(-1))}
           </>
+        ) : consent !== "accepted" ? (
+          <>
+            {consent === "loading" ? (
+              !busy && button("Retry", () => checkTerms())
+            ) : consent === "declined" ? (
+              <>
+                {note(
+                  "GitDeck is inactive. No searches, installs or update checks will run.",
+                )}
+                {button("Review terms", () => setConsent("review"))}
+              </>
+            ) : (
+              <>
+                {note(risks)}
+                {button("Read Disclaimer & Terms", () => setExpanded(true))}
+                <PanelSectionRow>
+                  <ToggleField
+                    label="I agree to the terms"
+                    description="I have read the disclaimer and terms and understand the risks of third-party software."
+                    disabled={!!busy}
+                    checked={agree}
+                    onChange={setAgree}
+                  />
+                </PanelSectionRow>
+                <PanelSectionRow>
+                  <ButtonItem
+                    layout="below"
+                    disabled={!agree || !!busy}
+                    onClick={() => checkTerms(true)}
+                  >
+                    Accept and Continue
+                  </ButtonItem>
+                </PanelSectionRow>
+                {button("Decline", () => {
+                  setAgree(false);
+                  setConsent("declined");
+                  setMessage("");
+                })}
+              </>
+            )}
+          </>
+        ) : selfReview ? (
+          <>
+            {note(
+              "GitDeck • CommitRegretRepeat/GitDeck\n" +
+                selfReview.version +
+                " → " +
+                selfReview.tag +
+                (selfReview.preview ? " • Prerelease" : " • Stable"),
+            )}
+            {note(
+              "Updating GitDeck replaces its code and can introduce security or compatibility problems. Back up your settings first.",
+            )}
+            {selfReview.preview && note(previewWarning)}
+            {viewRepository("CommitRegretRepeat/GitDeck")}
+            {button("Cancel", back)}
+            {button("Confirm GitDeck update", () =>
+              run("Verifying GitDeck…", async () => {
+                const install = native("install");
+                const args = await rpc<unknown[]>("self_install", {
+                  confirmed: true,
+                  tag: selfReview.tag,
+                  digest: selfReview.asset?.digest,
+                });
+                await submit(install, args);
+                setSelfReview(undefined);
+                setMessage(
+                  "Confirm in Decky. Reopen GitDeck after it reloads to verify the version.",
+                );
+              }),
+            )}
+          </>
         ) : detail ||
           page === "Discover" ||
           (page === "Link plugin" && target) ? (
@@ -553,8 +667,11 @@ function Panel() {
             {preview ? (
               <>
                 {note(
-                  (preview.preview ? "PRERELEASE • " : "") +
+                  (preview.preview ? "Prerelease • " : "Stable • ") +
                     preview.name +
+                    "\n" +
+                    "Owner • " +
+                    preview.repo.split("/")[0] +
                     "\n" +
                     preview.repo +
                     " • " +
@@ -571,8 +688,18 @@ function Panel() {
                       : "No upstream checksum") +
                     (preview.root ? "\nRequests root access" : ""),
                 )}
+                {note(
+                  "Unverified third-party software. " +
+                    risks +
+                    " A matching checksum does not prove safety.",
+                )}
                 {preview.current &&
-                  note("Replacing a plugin may change its data.")}
+                  note(
+                    "Replacing this plugin may introduce new security or compatibility risks and change its data, even if you trusted the previous release.",
+                  )}
+                {preview.preview && note(previewWarning)}
+                {viewRepository(preview.repo)}
+                {button("Cancel", back)}
                 {preview.current &&
                   !linked.some((r) => r.name === preview.name) &&
                   button("Track without installing", () =>
@@ -585,13 +712,12 @@ function Panel() {
                     }),
                   )}
                 {button(
-                  preview.current
-                    ? "Review replacement in Decky"
-                    : "Install with Decky",
+                  preview.current ? "Confirm replacement" : "Install Anyway",
                   () =>
                     run("Opening Decky…", async () => {
                       const install = native("install");
                       const args = await rpc<unknown[]>("install", {
+                        confirmed: true,
                         digest: preview.digest,
                       });
                       await submit(install, args);
@@ -716,7 +842,7 @@ function Panel() {
                       strokeLinecap="round"
                     />
                   </svg>
-                  Full disclaimer
+                  Disclaimer &amp; Terms
                 </span>
               </ButtonItem>
             </PanelSectionRow>
@@ -839,19 +965,7 @@ function Panel() {
                   </div>
                 </PanelSectionRow>
 
-                {button("Update GitDeck", () =>
-                  run("Verifying GitDeck…", async () => {
-                    const install = native("install");
-                    const args = await rpc<unknown[]>("self_install", {
-                      tag: own.tag,
-                      digest: own.asset?.digest,
-                    });
-                    await submit(install, args);
-                    setMessage(
-                      "Confirm in Decky. Reopen GitDeck after it reloads to verify the version.",
-                    );
-                  }),
-                )}
+                {button("Update GitDeck", () => setSelfReview(own))}
               </>
             )}
             {!own?.asset &&
@@ -886,6 +1000,9 @@ function Panel() {
                 setCache(await rpc<Cache>("downloads"));
                 go("Downloads");
               }),
+            )}
+            {note(
+              "Background checks look for updates. Nothing installs automatically.",
             )}
             {channelMenu("GitDeck update channel", channel, (choice) =>
               run("Checking GitDeck…", () => checkSelf(true, choice)),

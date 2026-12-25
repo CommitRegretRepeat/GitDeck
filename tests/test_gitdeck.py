@@ -33,6 +33,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         decky.DECKY_PLUGIN_SETTINGS_DIR = decky.DECKY_PLUGIN_RUNTIME_DIR = tmp.name
         self.plugin = main.Plugin()
         await self.plugin._main()
+        self.plugin._dispatch("accept_terms", {"document":main.TERMS_HASH, "agree":True})
         self.data = package()
         self.asset = dict(id=5, name="Demo.zip", size=len(self.data), state="uploaded",
                           browser_download_url="https://github.com/o/r/releases/download/v1/Demo.zip",
@@ -53,6 +54,38 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
     def prepare(self):
         return self.plugin._prepare("o/r", 5, "")
+
+    async def test_consent_blocks_operations_and_background(self):
+        self.plugin.acceptance.unlink()
+        with patch.object(main, "fetch") as fetch:
+            for action in ("search", "prepare", "install", "self_install", "scan",
+                           "self_check", "unlink", "inventory", "preferences"):
+                self.assertIn("Accept", (await self.plugin.request(action, {}))["error"])
+            self.assertIsNone(self.plugin._dispatch("scan", {"scheduled":True}))
+            fetch.assert_not_called()
+        for args in ({"agree":True, "document":"old"}, {"document":main.TERMS_HASH},
+                     {"document":main.TERMS_HASH, "agree":1}):
+            with self.assertRaises(ValueError):
+                self.plugin._dispatch("accept_terms", args)
+        self.assertFalse(self.plugin.acceptance.exists())
+
+    async def test_consent_persists_and_renews(self):
+        plugin = main.Plugin()
+        await plugin._main()
+        self.assertTrue(plugin._dispatch("terms", {"document":main.TERMS_HASH}))
+        record = json.loads(plugin.acceptance.read_text())
+        self.assertTrue(record["accepted_at"].endswith("Z"))
+        self.assertEqual(record["disclaimer_version"], main.TERMS_VERSION)
+        for change in ({"disclaimer_version":"0"}, {"disclaimer_accepted":False},
+                       {"accepted_at":"invalid"}, {"document_sha256":"modified"},
+                       {"accepted_at":"2999-01-01T00:00:00Z"}):
+            plugin.acceptance.write_text(json.dumps({**record, **change}))
+            self.assertFalse(plugin._accepted())
+        plugin.acceptance.write_text("bad json")
+        self.assertFalse(plugin._accepted())
+        self.assertTrue(plugin._dispatch("accept_terms", {"document":main.TERMS_HASH, "agree":True}))
+        with patch.object(main, "TERMS_HASH", "new"):
+            self.assertFalse(plugin._accepted())
 
     def test_versions(self):
         for a,b,label in [("1.9","v1.10.0","Update available"),("1.0","1","Current"),
@@ -91,9 +124,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.prepare()
 
+    def test_manual_confirmations_required(self):
+        for action in ("install", "self_install"):
+            for args in ({}, {"confirmed":False}, {"confirmed":1}):
+                with self.assertRaisesRegex(ValueError,"Review and confirm"):
+                    self.plugin._dispatch(action, args)
+
     def test_new(self):
         info=self.prepare()
-        args=self.plugin._dispatch("install",info)
+        args=self.plugin._dispatch("install",dict(info, confirmed=True))
         self.assertEqual(args[1:],["Demo","1.10.0",info["digest"],0])
         self.assertEqual(Path(args[0][7:]).read_bytes(),self.data)
         self.assertEqual(self.plugin._inventory(),[])
@@ -106,7 +145,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await p._main()
         result=await p.request("check",{})
         self.assertEqual(result["value"][0]["status"],"Update available")
-        self.assertEqual(self.plugin._dispatch("install",self.prepare())[-1],2)
+        self.assertEqual(self.plugin._dispatch("install",dict(self.prepare(), confirmed=True))[-1],2)
         self.plugin._dispatch("unlink",info)
         self.assertFalse(self.plugin._inventory()[0]["repo"])
 
@@ -124,13 +163,13 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         info=self.prepare()
         next(self.base.glob("*.zip")).write_bytes(b"bad")
         with self.assertRaises(ValueError):
-            self.plugin._dispatch("install",info)
+            self.plugin._dispatch("install",dict(info, confirmed=True))
 
     def test_changed_version(self):
         info=self.prepare()
         self.install_fixture()
         with self.assertRaises(ValueError):
-            self.plugin._dispatch("install",info)
+            self.plugin._dispatch("install",dict(info, confirmed=True))
 
     def test_asset_choice(self):
         self.asset["name"]="Source.tar.gz"
@@ -158,7 +197,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         args = self.own_release()
         self.plugin.links["Demo"] = "o/r"
         self.assertEqual(self.plugin._dispatch("self_check", {})["status"], "Update available")
-        result = self.plugin._dispatch("self_install", args)
+        result = self.plugin._dispatch("self_install", dict(args, confirmed=True))
         self.assertEqual(result[1:], ["GitDeck","1.10.0",args["digest"][7:],2])
         self.assertEqual(Path(result[0][7:]).read_bytes(), self.data)
         self.assertEqual(self.plugin.links, {"Demo":"o/r"})
@@ -332,7 +371,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
     def handoff(self):
         info = self.prepare()
-        args = self.plugin._dispatch("install", info)
+        args = self.plugin._dispatch("install", dict(info, confirmed=True))
         return info["digest"], Path(args[0][7:])
 
     def test_cache_only_deletes_owned_regular_files(self):
@@ -486,7 +525,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(info["preview"])
             self.plugin._dispatch("plugin_preferences",dict(opts,channel="stable"))
             with self.assertRaises(ValueError):
-                self.plugin._dispatch("install",info)
+                self.plugin._dispatch("install",dict(info, confirmed=True))
 
     def test_plugin_channel_rejects_wrong_source(self):
         self.init_link()

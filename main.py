@@ -1,5 +1,6 @@
 """GitDeck: read-only inventory, GitHub release resolution and local staging."""
 import asyncio
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 import io
@@ -21,6 +22,13 @@ import decky
 LIMIT = 64 * 1024**2
 API = "https://api.github.com"
 OFFICIAL = "CommitRegretRepeat/GitDeck"
+
+
+# Match the two documents embedded in the panel, including the licence.
+_ROOT = Path(__file__).resolve().parent
+_TERMS = (_ROOT / "DISCLAIMER.md").read_bytes()
+TERMS_VERSION = re.search(rb"^Version ([0-9.]+)$", _TERMS, re.M)[1].decode()
+TERMS_HASH = hashlib.sha256(_TERMS + b"\0" + (_ROOT / "LICENSE").read_bytes()).hexdigest()
 
 
 class MissingRelease(ValueError):
@@ -126,7 +134,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.2.4"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.3.0"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -279,6 +287,7 @@ class Plugin:
     async def _main(self):
         self.base = Path(decky.DECKY_PLUGIN_DIR).parent
         self.state = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "sources.json"
+        self.acceptance = self.state.with_name("acceptance.json")
         self.cache = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
         self.lock = asyncio.Lock()
         self.releases = {}
@@ -678,7 +687,36 @@ class Plugin:
         return dict(rows=rows, own=own, channel=self.channel, alerts=alerts,
                     complete=complete, settings=self._preferences(**changes))
 
+    def _accepted(self):
+        try:
+            record = json.loads(self.acceptance.read_text())
+            when = datetime.strptime(record["accepted_at"], "%Y-%m-%dT%H:%M:%SZ")
+            return (record["disclaimer_accepted"] is True
+                    and record["disclaimer_version"] == TERMS_VERSION
+                    and record["document_sha256"] == TERMS_HASH
+                    and datetime(2026, 1, 1) <= when <= datetime.now(timezone.utc).replace(tzinfo=None))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def _dispatch(self, action, args):
+        if action in ("terms", "accept_terms"):
+            if args.get("document") != TERMS_HASH:
+                raise ValueError("Terms differ from the installed version. Reload GitDeck.")
+            if action == "accept_terms":
+                if args.get("agree") is not True:
+                    raise ValueError("Explicit agreement required.")
+                record = dict(disclaimer_accepted=True, disclaimer_version=TERMS_VERSION,
+                              document_sha256=TERMS_HASH,
+                              accepted_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                save(self.acceptance, json.dumps(record).encode())
+            return self._accepted()
+        if not self._accepted():
+            if action == "scan" and args.get("scheduled"):
+                return None
+            raise ValueError("Accept GitDeck’s terms to continue.")
+
+        if action in ("install", "self_install") and args.get("confirmed") is not True:
+            raise ValueError("Review and confirm the selected release before installing.")
         if action == "downloads":
             self._clean()
             if args:

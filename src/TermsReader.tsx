@@ -1,0 +1,154 @@
+import { Focusable, GamepadButton, ModalRoot, showModal } from "@decky/ui";
+import { useEffect, useRef } from "react";
+
+declare const fullNotice: { text: string; heading: boolean }[];
+let active: ReturnType<typeof showModal> | undefined;
+
+export function closeTerms() {
+  active?.Close();
+  active = undefined;
+}
+
+export function openTerms() {
+  if (active) return;
+  const modal = showModal(<TermsReader />, undefined, {
+    strTitle: "GitDeck Disclaimer & Terms",
+    bNeverPopOut: true,
+    bHideActionIcons: true,
+  });
+  active = modal;
+  void modal.ClosedPromise.then(() => {
+    if (active === modal) active = undefined;
+  });
+}
+
+function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
+  const reader = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLDivElement>(null);
+  function progress() {
+    const box = reader.current;
+    const indicator = thumb.current;
+    if (!box || !indicator || !box.scrollHeight) return;
+    const fraction = Math.min(1, box.clientHeight / box.scrollHeight);
+    const position =
+      box.scrollTop / Math.max(1, box.scrollHeight - box.clientHeight);
+    indicator.style.height = fraction * 100 + "%";
+    indicator.style.top = position * (1 - fraction) * 100 + "%";
+  }
+  useEffect(() => {
+    const box = reader.current;
+    if (!box) return;
+    box.focus({ preventScroll: true });
+    const observer = new ResizeObserver(progress);
+    observer.observe(box);
+    if (box.firstElementChild) observer.observe(box.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+
+  function move(
+    event: { preventDefault(): void; stopPropagation(): void },
+    direction: number,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const box = reader.current;
+    if (box) box.scrollTop += direction * Math.min(84, box.clientHeight / 3);
+  }
+  return (
+    <ModalRoot
+      bAllowFullSize
+      bHideCloseIcon
+      onCancel={closeModal}
+      onEscKeypress={closeModal}
+    >
+      <div
+        className="gitdeck-reader"
+        role="dialog"
+        aria-label="GitDeck Disclaimer & Terms"
+        aria-modal="true"
+      >
+        <style>{`
+          .gitdeck-reader {
+            position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+            background: #101c29; color: #e1eaf1; text-align: left; font-size: clamp(16px,2.25vh,22px);
+            font-weight: 400; line-height: 1.55; letter-spacing: normal; text-transform: none;
+          }
+          .gitdeck-reader header,.gitdeck-reader footer {
+            display:flex; align-items:center; justify-content:space-between; gap:12px;
+            padding: 12px 5vw; background: #192c3f;
+          }
+          .gitdeck-reader header { border-bottom: 2px solid #5dd6e9; }
+          .gitdeck-reader h1 { margin:0; font-size:1.32em; color:white; }
+          .gitdeck-reader h2 { margin:1.2em 0 .4em; color:#8be9ff; font-size:1.18em; }
+          .gitdeck-reader p { margin:0 0 .9em; }
+          .gitdeck-reader article { width:88%; max-width:70ch; margin:auto; padding:1.4em 0 2em; overflow-wrap:anywhere; }
+          .gitdeck-reader aside { background:#1d3647; border-left:4px solid #71ddff; padding:.7em 1em; }
+          .gitdeck-reader .document { height:100%; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; outline:none; scrollbar-width:none; }
+          .gitdeck-reader .document::-webkit-scrollbar { display:none; }
+          .gitdeck-reader .rail { position:absolute; top:4%; bottom:4%; right:2vw; width:6px; background:#314459; border-radius:6px; pointer-events:none; }
+          .gitdeck-reader .rail div { position:absolute; width:100%; background:#77dff5; border-radius:6px; }
+          .gitdeck-reader footer { font-size:.9em; color:#c1d6e4; padding-block:6px; }
+          .gitdeck-reader button { display:flex; gap:9px; align-items:center; color:white; background:transparent; border:none; font:inherit; font-weight:600; padding:8px; cursor:pointer; }
+          .gitdeck-reader button b { color:#152433; background:#e5eef5; border-radius:50%; width:1.6em; text-align:center; }
+        `}</style>
+        <header>
+          <h1>{fullNotice[0].text}</h1>
+          <span>{fullNotice[1].text}</span>
+        </header>
+        <div style={{ position: "relative", minHeight: 0 }}>
+          <Focusable
+            ref={reader}
+            className="document"
+            role="region"
+            aria-label="Disclaimer text"
+            tabIndex={0}
+            preferredFocus
+            noFocusRing
+            onScroll={progress}
+            onGamepadDirection={(event) => {
+              const button = event.detail.button;
+              if (button === GamepadButton.DIR_UP) move(event, -1);
+              if (button === GamepadButton.DIR_DOWN) move(event, 1);
+            }}
+            onCancel={(event) => {
+              event.stopPropagation();
+              event.preventDefault();
+              closeModal();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") move(event, 1);
+              if (event.key === "ArrowUp") move(event, -1);
+            }}
+          >
+            <article>
+              <aside>
+                <strong>Uninstalling GitDeck</strong>
+                <br />
+                Uninstalling GitDeck leaves the plugins you installed through it
+                in place. You can uninstall them individually in Decky Loader.
+              </aside>
+              {fullNotice
+                .slice(2)
+                .map(({ text, heading }) =>
+                  heading ? (
+                    <h2 key={text}>{text}</h2>
+                  ) : (
+                    <p key={text}>{text}</p>
+                  ),
+                )}
+            </article>
+          </Focusable>
+          <div className="rail" aria-hidden="true">
+            <div ref={thumb} />
+          </div>
+        </div>
+        <footer>
+          <span>D-pad or left stick to scroll</span>
+          <button type="button" tabIndex={-1} onClick={closeModal}>
+            <b>B</b> Back
+          </button>
+        </footer>
+      </div>
+    </ModalRoot>
+  );
+}

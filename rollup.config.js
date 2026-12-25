@@ -6,7 +6,12 @@ const config = deckyPlugin();
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const documents = ["DISCLAIMER.md", "LICENSE"].map(path => readFileSync(path, "utf8"));
 const digest = createHash("sha256").update(documents.join("\0")).digest("hex");
-const paragraphs = documents.join("\n\n").trim().split(/\n{2,}/).map(p => p.replace(/^#+ /, ""));
+const paragraphs = documents.flatMap((doc, index) =>
+  doc.trim().split(/\r?\n(?:\r?\n)+/).map((p, i) => ({
+    heading: index === 1 ? i === 0 : p.startsWith("#"),
+    text: p.replace(/^#+ /, "")
+  }))
+);
 config.output.intro = `const installedVersion = ${JSON.stringify(version)};
 const termsDocument = ${JSON.stringify(digest)};
 const fullNotice = ${JSON.stringify(paragraphs)};`;

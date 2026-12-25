@@ -10,9 +10,9 @@ import {
   PanelSectionRow,
   TextField,
 } from "@decky/ui";
-import { useEffect, useRef, useState } from "react";
+import { openTerms, closeTerms } from "./TermsReader";
+import { useEffect, useState } from "react";
 
-declare const fullNotice: string[];
 declare const termsDocument: string;
 const previewWarning =
   "Prereleases may be incomplete, experimental or unstable. Stable only is recommended.";
@@ -120,6 +120,7 @@ function startScheduler() {
   const timer = window.setInterval(tick, 60_000);
   return () => {
     stopped = true;
+    closeTerms();
     window.clearInterval(timer);
     stopObserving();
     subscribers.clear();
@@ -350,14 +351,6 @@ function Panel() {
   const [agree, setAgree] = useState(false);
   const [batch, setBatch] = useState<Batch>();
   const [selfReview, setSelfReview] = useState<SelfUpdate>();
-  const [expanded, setExpanded] = useState(false);
-
-  const reader = useRef<HTMLDivElement>(null);
-  function scrollNotice(direction: number) {
-    const box = reader.current;
-    if (box) box.scrollTop += direction * Math.floor(box.clientHeight * 0.8);
-  }
-
   async function run(label: string, work: () => Promise<void>) {
     if (busy) return;
     setBusy(label);
@@ -531,7 +524,6 @@ function Panel() {
   }
   function back() {
     if (busy) return;
-    if (expanded) return setExpanded(false);
     if (batch) {
       setBatch(undefined);
       setMessage("");
@@ -604,9 +596,8 @@ function Panel() {
       }
     });
   }
-  const title = expanded
-    ? "Disclaimer & Terms"
-    : consent !== "accepted"
+  const title =
+    consent !== "accepted"
       ? "Welcome to GitDeck"
       : batch
         ? "Review plugin updates"
@@ -621,7 +612,7 @@ function Panel() {
                 : page === "Plugin"
                   ? selection
                   : page;
-  const canBack = expanded || page !== "GitDeck";
+  const canBack = page !== "GitDeck";
   return (
     <Focusable
       flow-children="vertical"
@@ -679,50 +670,8 @@ function Panel() {
             </ButtonItem>
           </PanelSectionRow>
         )}
-        {!expanded && (busy || message) && note(busy || message)}
-        {expanded ? (
-          <>
-            <PanelSectionRow>
-              <div
-                ref={reader}
-                role="region"
-                aria-label="Disclaimer text"
-                style={{
-                  height: "min(30vh, 224px)",
-                  overflowY: "auto",
-                  overscrollBehavior: "contain",
-                  touchAction: "pan-y",
-                  fontSize: 14,
-                  lineHeight: 1.45,
-                  paddingRight: 8,
-                  overflowWrap: "anywhere",
-                }}
-              >
-                <div
-                  style={{
-                    borderLeft: "3px solid #71ddff",
-                    paddingLeft: 10,
-                    marginBottom: 14,
-                  }}
-                >
-                  <strong>Uninstalling GitDeck</strong>
-                  <p style={{ margin: "4px 0" }}>
-                    Uninstalling GitDeck leaves the plugins you installed
-                    through it in place. You can uninstall them individually in
-                    Decky Loader.
-                  </p>
-                </div>
-                {fullNotice.map((paragraph) => (
-                  <p key={paragraph} style={{ margin: "0 0 12px" }}>
-                    {paragraph}
-                  </p>
-                ))}
-              </div>
-            </PanelSectionRow>
-            {button("Scroll down", () => scrollNotice(1))}
-            {button("Scroll up", () => scrollNotice(-1))}
-          </>
-        ) : consent !== "accepted" ? (
+        {(busy || message) && note(busy || message)}
+        {consent !== "accepted" ? (
           <>
             {consent === "loading" ? (
               !busy && button("Retry", () => checkTerms())
@@ -736,7 +685,7 @@ function Panel() {
             ) : (
               <>
                 {note(risks)}
-                {button("Read Disclaimer & Terms", () => setExpanded(true))}
+                {button("Read Disclaimer & Terms", openTerms)}
                 <PanelSectionRow>
                   <ToggleField
                     label="I agree to the terms"
@@ -1007,11 +956,7 @@ function Panel() {
             )}
             {button("Settings", () => go("Settings"))}
             <PanelSectionRow>
-              <ButtonItem
-                layout="below"
-                disabled={!!busy}
-                onClick={() => setExpanded(true)}
-              >
+              <ButtonItem layout="below" disabled={!!busy} onClick={openTerms}>
                 <span
                   style={{
                     display: "inline-flex",

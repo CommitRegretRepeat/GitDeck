@@ -2,17 +2,28 @@
 import assert from "node:assert/strict";
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const states = [];
+let modal;
+function showModal(element, parent, options){
+  assert.ok(options.bNeverPopOut);
+  assert.equal(modal,undefined);
+  let resolve;
+  const ClosedPromise=new Promise(done=>resolve=done);
+  function Close(){modal=undefined;resolve();}
+  modal={element,Close,refs:[]};
+  return {Close,ClosedPromise};
+}
+const directions={DIR_UP:9,DIR_DOWN:10};
 let cursor, mounted = false, nativeCall;
 const jsx = (type, props) => ({type, props});
 globalThis.SP_JSX = {jsx, jsxs:jsx, Fragment:"fragment"};
 import {afterPatch} from "../node_modules/@decky/ui/dist/utils/patcher.js";
 let external, accepted=false, scans=0;
 const navigation={NavigateToExternalWeb:url=>external=url};
-globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="Navigation"?navigation:key==="afterPatch"?afterPatch:key});
+globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="showModal"?showModal:key==="GamepadButton"?directions:key==="Navigation"?navigation:key==="afterPatch"?afterPatch:key});
 globalThis.SP_REACT = {
   useRef(initial) {
     const i = cursor++;
-    return states[i] ??= {current:initial};
+    return (modal?.refs ?? states)[i] ??= {current:initial};
   },
   useState(initial) {
     const i = cursor++;
@@ -110,7 +121,7 @@ function render() {
     nodes.push(node);
     walk(node.props.children);
   }
-  walk(plugin.content.type());
+  walk(modal ? modal.element.type({closeModal:modal.Close}) : plugin.content.type());
   for (const n of nodes.filter(n=>n.type==="ButtonItem" && labelOf(n)==="Back")) {
     assert.equal(n.props.bottomSeparator,"thick");
     assert.equal(n.props.children.props.children[0].type,"svg");
@@ -160,7 +171,10 @@ await click("Read Disclaimer & Terms");
 const uninstallNote = "Uninstalling GitDeck leaves the plugins you installed through it in place.";
 assert.ok(JSON.stringify(render()).includes(uninstallNote));
 assert.ok(JSON.stringify(render()).includes("GitDeck software licence"));
-await click("Back");
+render().find(n=>n.props.role==="region").props.onCancel({stopPropagation(){},preventDefault(){}});
+await tick();
+assert.equal(toggle().checked,false);
+assert.ok(accept().disabled);
 toggle().onChange(true);
 await click("Decline");
 assert.deepEqual(buttons(),["Review terms"]);
@@ -183,20 +197,33 @@ assertFooter();
 await click("Disclaimer & Terms");
 assertNoFooter();
 const region=render().find(n=>n.props.role==="region");
-assert.equal(region.props.style.overflowY,"auto");
-const box={clientHeight:200,scrollTop:0};
+assert.equal(region.props.className,"document");
+assert.ok(render().some(n=>n.type==="ModalRoot" && n.props.bAllowFullSize));
+assert.ok(render().some(n=>n.type==="h2" && n.props.children==="Third-party software"));
+assert.ok(!buttons().includes("Scroll down") && !buttons().includes("Scroll up"));
+const box={clientHeight:420,scrollHeight:1680,scrollTop:0};
 region.props.ref.current=box;
-await click("Scroll down");
-assert.equal(box.scrollTop,160);
-await click("Scroll up");
+const thumb=render().find(n=>n.props.className==="rail").props.children.props.ref;
+thumb.current={style:{}};
+const move=button=>region.props.onGamepadDirection({detail:{button},stopPropagation(){},preventDefault(){}});
+move(directions.DIR_DOWN);
+assert.equal(box.scrollTop,84);
+region.props.onScroll();
+assert.equal(thumb.current.style.height,"25%");
+assert.equal(thumb.current.style.top,"5%");
+move(directions.DIR_UP);
 assert.equal(box.scrollTop,0);
-const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
+box.scrollTop=1260;
+region.props.onScroll();
+assert.equal(thumb.current.style.top,"75%");
+const fullText = render().flatMap(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
 for (const clause of [uninstallNote, "uninstall them individually in Decky Loader", "developers, maintainers and contributors", "elevated permissions",
     "applicable law", "mandatory protections"]) {
   assert.ok(fullText.includes(clause), clause);
 }
 assert.equal(nativeCall,undefined);
-await click("Back");
+render().find(n=>n.type==="button").props.onClick();
+await tick();
 assert.ok(!JSON.stringify(render()).includes("mandatory protections"));
 assertFooter();
 await click("Settings");

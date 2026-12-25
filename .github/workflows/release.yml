@@ -34,6 +34,7 @@ jobs:
           test -s "releases/v$version.md"
           npm ci --ignore-scripts --no-audit --no-fund
           npm run package
+          node tests/reader-layout.mjs
           echo "TAG=v$version" >> "$GITHUB_ENV"
       - name: Publish a new prerelease without replacing existing downloads
         env:

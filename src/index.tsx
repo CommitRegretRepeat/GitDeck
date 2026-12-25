@@ -475,7 +475,49 @@ function Panel() {
       <PanelSection
         title={title === "GitDeck" ? "GitDeck " + installedVersion : title}
       >
-        {canBack && button("Back", back)}
+        {canBack && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={!!busy}
+              onClick={back}
+              bottomSeparator="thick"
+            >
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontWeight: 700,
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="11"
+                    fill="#71ddff"
+                    stroke="#12435e"
+                  />
+                  <path
+                    d="M12 6.5 L6.5 12 L12 17.5 M7 12 H18"
+                    stroke="#092c42"
+                    strokeWidth="2.4"
+                    fill="none"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                Back
+              </span>
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
         {!expanded && (busy || message) && note(busy || message)}
         {expanded ? (
           <>

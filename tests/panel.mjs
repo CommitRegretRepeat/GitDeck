@@ -90,6 +90,10 @@ function render() {
     walk(node.props.children);
   }
   walk(plugin.content.type());
+  for (const n of nodes.filter(n=>n.type==="ButtonItem" && labelOf(n)==="Back")) {
+    assert.equal(n.props.bottomSeparator,"thick");
+    assert.equal(n.props.children.props.children[0].type,"svg");
+  }
   return nodes;
 }
 function labelOf(n){

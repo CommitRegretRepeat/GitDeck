@@ -326,7 +326,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("asset",scan["own"])
 
     def test_scheduled_respects_cooldown(self):
-        with patch.object(main,"_retry_at",main.time.time()+300), patch.object(main,"fetch") as get:
+        with patch.dict(main._retry_at, core=main.time.time()+300), patch.object(main,"fetch") as get:
             self.assertIsNone(self.plugin._scan(True, False))
             get.assert_not_called()
 

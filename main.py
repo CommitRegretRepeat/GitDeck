@@ -88,13 +88,16 @@ def github_context():
     return context
 
 
-# Plugin requests are serialised by Plugin.lock. Apply the same cooldown to
-# manual refreshes, repository searches and scheduled checks.
-_retry_at = 0
+# Plugin.lock serialises requests. Primary quotas are independent.
+_retry_at = {"core": 0, "search": 0, "shared": 0}
 _backoff = 60
 
 
-def cooldown(headers, now):
+def retry_at(resource):
+    return max(_retry_at[resource], _retry_at["shared"])
+
+
+def cooldown(headers, now, fallback=60):
     retry = headers.get("Retry-After", "")
     try:
         seconds = int(retry)
@@ -106,20 +109,24 @@ def cooldown(headers, now):
     reset = headers.get("X-RateLimit-Reset", "")
     if headers.get("X-RateLimit-Remaining") == "0" and reset.isdigit():
         seconds = max(seconds, int(reset) - now)
-    return now + (seconds if seconds > 0 else _backoff) + 1
+    return now + (seconds if seconds > 0 else fallback) + 1
 
 
-def limited():
-    remaining = max(1, int((_retry_at - time.time() + 59) // 60))
-    return ValueError(f"GitHub rate limit reached. Retry in about {remaining} min.")
+def limited(resource):
+    remaining = max(1, int(retry_at(resource) - time.time() + 0.999))
+    scope = "API" if _retry_at["shared"] >= retry_at(resource) else (
+        "search" if resource == "search" else "release")
+    wait = f"{remaining} sec" if remaining < 60 else f"{(remaining + 59) // 60} min"
+    return ValueError(f"GitHub {scope} rate limit reached. Retry in about {wait}.")
 
 
 def fetch(url, limit=4 * 1024**2):
-    global _retry_at, _backoff
+    global _backoff
     api = url.startswith(API + "/")
-    if api and time.time() < _retry_at:
-        raise limited()
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.2.3"})
+    resource = "search" if url.startswith(API + "/search/") else "core"
+    if api and time.time() < retry_at(resource):
+        raise limited(resource)
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.2.4"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -127,15 +134,22 @@ def fetch(url, limit=4 * 1024**2):
             if api:
                 _backoff = 60
                 if res.headers.get("X-RateLimit-Remaining") == "0":
-                    _retry_at = cooldown(res.headers, int(time.time()))
+                    _retry_at[resource] = cooldown(res.headers, int(time.time()))
     except urllib.error.HTTPError as err:
         headers = err.headers or {}
-        if api and (err.code == 429 or (err.code == 403 and (
-                headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")
-                or b"rate limit" in err.read(4096).lower()))):
-            _retry_at = cooldown(headers, int(time.time()))
-            _backoff = min(3600, _backoff * 2)
-            raise limited() from err
+        if api and err.code in (403, 429):
+            body = err.read(4096).lower()
+            exhausted = headers.get("X-RateLimit-Remaining") == "0"
+            if exhausted:
+                _retry_at[resource] = cooldown(headers, int(time.time()))
+            # A secondary throttle may apply across endpoints, even when
+            # GitHub also reports an exhausted primary quota.
+            if (b"secondary rate limit" in body or headers.get("Retry-After")
+                    or (not exhausted and (err.code == 429 or b"rate limit" in body))):
+                _retry_at["shared"] = cooldown(headers, int(time.time()), _backoff)
+                _backoff = min(3600, _backoff * 2)
+            if exhausted or time.time() < _retry_at["shared"]:
+                raise limited(resource) from err
         if err.code == 403:
             raise ValueError("GitHub denied access to this resource.") from err
         if err.code == 404:
@@ -626,14 +640,14 @@ class Plugin:
             save(self.settings_path, json.dumps(prefs).encode())
             self.settings = prefs
         return dict(hours=self.settings["hours"], notify=self.settings["notify"],
-                    last=self.settings["last"], retry=_retry_at)
+                    last=self.settings["last"], retry=retry_at("core"))
 
     def _scan(self, scheduled, force):
         now = int(time.time())
         prefs = self.settings
         if scheduled:
             elapsed = now - prefs["scheduled"]
-            if (not prefs["hours"] or now < _retry_at or
+            if (not prefs["hours"] or now < retry_at("core") or
                     0 <= elapsed < prefs["hours"] * 3600):
                 return None
             force = True

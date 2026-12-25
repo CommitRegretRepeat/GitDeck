@@ -53,10 +53,44 @@ class TransportTests(unittest.TestCase):
 
     def test_429_blocks_subsequent_api_calls(self):
         error = urllib.error.HTTPError(main.API,429,"Slow down",{"Retry-After":"120"},None)
-        with patch.object(main, "_retry_at", 0), patch.object(main, "_backoff", 60), \
+        with patch.dict(main._retry_at), patch.object(main, "_backoff", 60), \
                 patch.object(main.urllib.request, "build_opener") as build:
             build.return_value.open.side_effect = error
-            for _ in range(2):
+            for path in ("/search/repositories", "/repos/o/r/releases"):
                 with self.assertRaisesRegex(ValueError,"rate limit"):
-                    main.fetch(main.API+"/search/repositories")
+                    main.fetch(main.API+path)
+            build.return_value.open.assert_called_once()
+
+    def test_primary_limits_are_independent_and_expire(self):
+        search = main.API + "/search/repositories?q=test"
+        core = main.API + "/repos/o/r/releases"
+        headers = {"X-RateLimit-Remaining":"0", "X-RateLimit-Reset":"1030"}
+        for blocked, available in ((search, core), (core, search)):
+            with self.subTest(blocked=blocked), patch.dict(main._retry_at), \
+                    patch.object(main.time, "time", return_value=1000) as clock, \
+                    patch.object(main.urllib.request, "build_opener") as build:
+                request = build.return_value.open
+                response = request.return_value
+                response.__enter__.return_value.headers = {}
+                response.__enter__.return_value.read.return_value = b"ok"
+                request.side_effect = [urllib.error.HTTPError(blocked,403,"Limit",headers,None),
+                                       response, response]
+                with self.assertRaisesRegex(ValueError, "rate limit"):
+                    main.fetch(blocked)
+                self.assertEqual(main.fetch(available), b"ok")
+                with self.assertRaisesRegex(ValueError, "31 sec"):
+                    main.fetch(blocked)
+                clock.return_value = 1031
+                self.assertEqual(main.fetch(blocked), b"ok")
+                self.assertEqual(request.call_count, 3)
+
+    def test_final_successful_search_does_not_pause_updates(self):
+        with patch.dict(main._retry_at), patch.object(main.urllib.request, "build_opener") as build:
+            response = build.return_value.open.return_value.__enter__.return_value
+            response.headers = {"X-RateLimit-Remaining":"0"}
+            response.read.return_value = b'{"items":[]}'
+            self.assertEqual(main.lookup("Demo"), [])
+            self.assertEqual(main.retry_at("core"), 0)
+            with self.assertRaisesRegex(ValueError, "search rate limit"):
+                main.lookup("Other")
             build.return_value.open.assert_called_once()

@@ -73,15 +73,19 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
     box.focus({ preventScroll: true });
     const doc = page.ownerDocument;
     const win = doc.defaultView ?? window;
-    let held: { index: number; button: number } | undefined;
+    let held: { index: number; direction: number } | undefined;
     let repeat: number | undefined;
     function stop() {
       win.clearTimeout(repeat);
       held = undefined;
     }
     const reading = () => {
-      return page.isConnected && !doc.hidden &&
-        (page.contains(doc.activeElement) || doc.activeElement === doc.body);
+      // Steam may focus the dialog frame instead of the scroller.
+      if (!page.isConnected || doc.hidden) return false;
+      const rect = box.getBoundingClientRect();
+      return page.contains(doc.elementFromPoint(
+        rect.left + rect.width / 2, rect.top + rect.height / 2,
+      ));
     };
     const virtual = (event: Event) => {
       if (!reading() && !page.contains(event.target as Node)) return;
@@ -92,30 +96,57 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
     doc.addEventListener("vgp_onbuttondown", virtual, true);
     win.addEventListener("blur", stop);
     doc.addEventListener("visibilitychange", stop);
-    let subscription: { unregister(): void } | undefined;
-    try {
-      const input = win.SteamClient?.Input ?? window.SteamClient?.Input;
-      subscription = input?.RegisterForControllerInputMessages?.((index, button, pressed) => {
-        const direction = physicalDirections.get(button);
-        if (!direction) return;
-        const same = held?.index === index && held.button === button;
-        if (!pressed) {
-          if (same) stop();
-          return;
-        }
-        if (same || !reading()) return;
-        stop();
-        held = { index, button };
+    function hold(index: number, direction: number) {
+      if (!direction) {
+        if (held?.index === index) stop();
+        return;
+      }
+      if (held?.index === index && held.direction === direction) return;
+      if (!reading()) return;
+      stop();
+      held = { index, direction };
+      step(direction);
+      const advance = () => {
+        if (!held || !reading()) return stop();
         step(direction);
-        const advance = () => {
-          if (!held || !reading()) return stop();
-          step(direction);
-          repeat = win.setTimeout(advance, 100);
-        };
-        repeat = win.setTimeout(advance, 330);
+        repeat = win.setTimeout(advance, 100);
+      };
+      repeat = win.setTimeout(advance, 330);
+    }
+
+    let subscription: { unregister(): void } | undefined;
+    const input = win.SteamClient?.Input ?? window.SteamClient?.Input;
+    try {
+      subscription = input?.RegisterForControllerStateChanges?.((changes) => {
+        for (const state of changes) {
+          const { unControllerIndex: index, ulButtons, sLeftStickY: y } = state;
+          // Steam's controller state uses a bitmask and signed 16-bit axes.
+          const up = (ulButtons & (1 << 8)) !== 0;
+          const down = (ulButtons & (1 << 11)) !== 0;
+          if (up || down) {
+            hold(index, Number(down) - Number(up));
+            continue;
+          }
+          const direction = y > 0 ? -1 : 1;
+          const continuing = held?.index === index && held.direction === direction;
+          const threshold = continuing ? 8500 : 14500;
+          hold(index, Math.abs(y) >= threshold ? direction : 0);
+        }
       });
     } catch {
-      // Steam builds without this interface still send virtual input.
+      // Fall back to discrete button messages on older Steam clients.
+    }
+    if (!subscription) {
+      try {
+        subscription = input?.RegisterForControllerInputMessages?.((index, button, pressed) => {
+          const direction = physicalDirections.get(button);
+          if (direction && (pressed || direction === held?.direction)) {
+            hold(index, pressed ? direction : 0);
+          }
+        });
+      } catch {
+        // Decky virtual input and touch remain available.
+      }
     }
     const observer = new ResizeObserver(progress);
     observer.observe(box);

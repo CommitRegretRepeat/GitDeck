@@ -25,7 +25,8 @@ function setup() {
   window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
     connect:_version=>({_version,callable:()=>()=>{}})
   };
-  function check(fallback) {
+  function check(mode) {
+    const fallback=mode==="fallback";
     // Model a Steam dialog that clips fixed children to its own small box.
     const host=document.createElement("div");
     host.style.cssText="position:absolute;left:15vw;top:40vh;width:70vw;height:16vh;transform:translateZ(0);overflow:hidden";
@@ -36,9 +37,14 @@ function setup() {
     }
     host.append(modal);
     document.body.append(host);
-    let input;
+    let input,raw;
     let detached = false;
     if (!fallback) window.SteamClient={Input:{
+      RegisterForControllerStateChanges(fn){
+        if(mode==="messages") throw Error("Older client");
+        raw=fn;
+        return {unregister(){detached=true;raw=undefined;}};
+      },
       RegisterForControllerInputMessages(fn){
         input=fn;
         return {unregister(){detached=true;input=undefined;}};
@@ -63,25 +69,58 @@ function setup() {
       if(virtual(10) || box.scrollTop<=0) return;
       if(virtual(9) || box.scrollTop!==0) return;
     } else {
-      if(!input) return;
+      if(!input && !raw) return;
       let pending;
       let time=0;
       Object.defineProperty(performance,"now",{value:()=>time});
       window.setTimeout=(fn,delay)=>{ pending=()=>{time+=delay;fn();}; return 1; };
       window.clearTimeout=()=>{pending=undefined;};
-      for(const [down,up] of [[6,4],[21,20]]){
-        input(0,down,true);
-        const position=box.scrollTop;
-        virtual(10);
-        if(position<=0 || box.scrollTop!==position) return;
-        pending();
-        if(box.scrollTop<=position) return;
-        input(0,down,false);
+      if(raw){
+        if(input) return;
+        host.tabIndex=0;
+        host.focus();
+        const send=(ulButtons=0,sLeftStickY=0,unControllerIndex=0)=>
+          raw([{ulButtons,sLeftStickY,unControllerIndex}]);
+        send(0,4000);
+        if(box.scrollTop!==0 || pending) return;
+        for(const [down,up] of [[[2048,0],[256,0]],[[0,-24000],[0,24000]]]){
+          send(...down);
+          const position=box.scrollTop;
+          if(position<=0 || !pending) return;
+          send(0,0,1);
+          if(!pending) return;
+          pending();
+          if(box.scrollTop<=position) return;
+          send();
+          if(pending) return;
+          box.scrollTop=position;
+          send(...up);
+          send();
+          if(box.scrollTop!==0) return;
+        }
+        send(0,-23000);
+        send(0,-11000);
+        if(!pending) return;
+        send(0,-6000);
         if(pending) return;
-        box.scrollTop=position;
-        input(0,up,true);
-        input(0,up,false);
-        if(box.scrollTop!==0) return;
+        send(256);
+        window.dispatchEvent(new Event("blur"));
+        if(pending) return;
+      }else{
+        for(const [down,up] of [[6,4],[21,20]]){
+          input(0,down,true);
+          const position=box.scrollTop;
+          virtual(10);
+          if(position<=0 || box.scrollTop!==position) return;
+          pending();
+          if(box.scrollTop<=position) return;
+          input(0,down,false);
+          if(pending) return;
+          box.scrollTop=position;
+          input(0,up,true);
+          input(0,up,false);
+          if(box.scrollTop!==0) return;
+        }
       }
     }
     if(!virtual(2)) return;
@@ -103,9 +142,9 @@ try {
   const file=join(folder,"reader.html");
   const bundle=readFileSync("dist/index.js","utf8");
   const harness = `const check = (${setup.toString()})();`;
-  writeFileSync(file,`<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif"><script type="module">${harness}\n${bundle}\ncheck(location.hash==="#fallback");</script>`);
+  writeFileSync(file,`<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif"><script type="module">${harness}\n${bundle}\ncheck(location.hash.slice(1));</script>`);
   for(const size of ["1280,800","960,600","854,534"]){
-    for(const mode of ["screen","fallback"]){
+    for(const mode of ["screen","messages","fallback"]){
       const html=execFileSync("google-chrome",["--headless","--disable-gpu","--window-size="+size,
         "--user-data-dir="+join(folder,"profile"),"--dump-dom",pathToFileURL(file).href+"#"+mode],{encoding:"utf8"});
       assert.ok(html.includes(">Reader layout passed</body>"),"Reader layout failed in "+mode+" at "+size);

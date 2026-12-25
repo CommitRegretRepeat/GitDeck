@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import stat
 import tempfile
 import time
@@ -61,10 +62,34 @@ class Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(url, limit=4 * 1024**2):
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.3"})
+SYSTEM_ROOTS = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/ssl/cert.pem",
+    "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
+)
+
+
+def github_context():
+    # Decky's embedded OpenSSL may look for roots outside SteamOS's trust paths.
+    context = ssl.create_default_context()
     try:
-        with urllib.request.build_opener(Redirects()).open(req, timeout=20) as res:
+        import certifi
+        context.load_verify_locations(cafile=certifi.where())
+    except (ImportError, OSError, RuntimeError):
+        for bundle in SYSTEM_ROOTS:
+            try:
+                context.load_verify_locations(cafile=bundle)
+                break
+            except OSError:
+                continue
+    return context
+
+
+def fetch(url, limit=4 * 1024**2):
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.4"})
+    try:
+        https = urllib.request.HTTPSHandler(context=github_context())
+        with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
             data = res.read(limit + 1)
     except urllib.error.HTTPError as err:
         if err.code in (403, 429):
@@ -72,6 +97,14 @@ def fetch(url, limit=4 * 1024**2):
         if err.code == 404:
             raise MissingRelease("Repository or stable release unavailable.")
         raise ValueError(f"GitHub returned HTTP {err.code}.")
+    except (urllib.error.URLError, ssl.SSLError) as err:
+        reason = getattr(err, "reason", err)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            raise ValueError(
+                "Could not verify GitHub’s certificate. Check the Deck’s date and time "
+                "or try another network. " + reason.verify_message
+            ) from err
+        raise
     if len(data) > limit:
         raise ValueError("Download exceeds the size limit.")
     return data

@@ -157,6 +157,8 @@ const accept=()=>render().find(n=>n.props.children==="Accept and Continue").prop
 assert.equal(toggle().checked,false);
 assert.ok(accept().disabled);
 await click("Read Disclaimer & Terms");
+const uninstallNote = "Uninstalling GitDeck leaves the plugins you installed through it in place.";
+assert.ok(JSON.stringify(render()).includes(uninstallNote));
 assert.ok(JSON.stringify(render()).includes("GitDeck software licence"));
 await click("Back");
 toggle().onChange(true);
@@ -189,7 +191,7 @@ assert.equal(box.scrollTop,160);
 await click("Scroll up");
 assert.equal(box.scrollTop,0);
 const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
-for (const clause of ["developers, maintainers and contributors", "elevated permissions",
+for (const clause of [uninstallNote, "uninstall them individually in Decky Loader", "developers, maintainers and contributors", "elevated permissions",
     "applicable law", "mandatory protections"]) {
   assert.ok(fullText.includes(clause), clause);
 }

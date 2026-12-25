@@ -698,6 +698,20 @@ function Panel() {
                   overflowWrap: "anywhere",
                 }}
               >
+                <div
+                  style={{
+                    borderLeft: "3px solid #71ddff",
+                    paddingLeft: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  <strong>Uninstalling GitDeck</strong>
+                  <p style={{ margin: "4px 0" }}>
+                    Uninstalling GitDeck leaves the plugins you installed
+                    through it in place. You can uninstall them individually in
+                    Decky Loader.
+                  </p>
+                </div>
                 {fullNotice.map((paragraph) => (
                   <p key={paragraph} style={{ margin: "0 0 12px" }}>
                     {paragraph}

@@ -7,6 +7,11 @@ import {
 } from "@decky/ui";
 import { useEffect, useState } from "react";
 
+const disclaimer =
+  "Download and install third-party plugins entirely at your own risk. " +
+  "GitDeck takes no responsibility for any repository, release or plugin accessed through it, " +
+  "or for data loss, malicious files, unexpected plugin behaviour or conflicts with other software.";
+
 type Row = {
   name: string;
   version: string;
@@ -125,6 +130,25 @@ function Panel() {
       </div>
     </PanelSectionRow>
   );
+  const riskNotice = (
+    <PanelSectionRow>
+      <div
+        role="note"
+        style={{
+          borderLeft: "3px solid #ffc466",
+          padding: "4px 10px",
+          margin: "8px 0",
+          fontSize: 14,
+          lineHeight: 1.4,
+        }}
+      >
+        <strong style={{ color: "#ffc466" }}>
+          Third-party plugin disclaimer
+        </strong>
+        <div>{disclaimer}</div>
+      </div>
+    </PanelSectionRow>
+  );
   const linked = rows.filter((r) => r.repo);
   const updates = linked.filter((r) => r.status === "Update available");
   const detail = preview || release || remove || target || results.length > 0;
@@ -163,8 +187,9 @@ function Panel() {
                   : "No upstream checksum") +
                 (preview.root ? "\nRequests root access" : ""),
             )}
+            {riskNotice}
             {note(
-              "Only install code you trust. Updates can run uninstall hooks and change data. GitDeck saves the source before Decky asks for confirmation.",
+              "Updates can run uninstall hooks and change data. GitDeck saves the source before Decky asks for confirmation.",
             )}
             {preview.current &&
               !linked.some((r) => r.name === preview.name) &&
@@ -222,6 +247,7 @@ function Panel() {
               note(
                 "This stable release has no packaged ZIP. Source archives are unsupported.",
               )}
+            {release.files.length > 0 && riskNotice}
             {release.files.map((a) =>
               button(
                 a.file,
@@ -249,9 +275,11 @@ function Panel() {
                 setResults(repos);
               }),
             )}
+            {(results.length > 0 || (!detail && linked.length > 0)) &&
+              riskNotice}
             {results.length > 0 &&
               note(
-                "Unreviewed repositories. Select one to inspect its latest stable release.",
+                "Selecting a repository downloads its latest stable ZIP for inspection if there is only one.",
               )}
             {results.map((repo) =>
               button(repo, () =>

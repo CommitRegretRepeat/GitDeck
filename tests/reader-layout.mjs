@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 function setup() {
   const effects = [];
-  globalThis.SP_REACT = {useRef:()=>({current:null}), useEffect:fn=>effects.push(fn)};
+  globalThis.SP_REACT = {useRef:initial=>({current:initial}), useEffect:fn=>effects.push(fn)};
   globalThis.DFL = {ModalRoot:"div",Focusable:"div",GamepadButton:{DIR_UP:9,DIR_DOWN:10}};
   function element(tag, props) {
     const node = document.createElement(tag);

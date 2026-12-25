@@ -23,7 +23,8 @@ const replies = {
   self_check: {version:"0.1.3",status:"Update available",tag:"v0.1.4",asset:{digest:"sha256:hash"}},
   self_install: selfArgs,
   inventory: [{name:"Demo",version:"1",repo}],
-  check: [{name:"Demo",version:"1",repo,status:"Update available"}],
+  check: [{name:"Demo",version:"1",repo,tag:"v2",status:"Update available"},
+    {name:"Second",version:"2",repo:"Second/Plugin",tag:"v2",status:"Current"}],
   release: {repo,tag:"v2",files:[{id:1,file:"Demo.zip",size:10}]},
   prepare: {repo,name:"Demo",version:"2",current:"1",digest:"hash"},
   install: args, search:[repo]
@@ -45,6 +46,10 @@ globalThis.window = {
         if(action==="clear_cache"){cache.count=0;return {value:cache};}
         if(action==="settle"){settlements.push(args);return {value:true};}
         if(action==="abandon")return {value:true};
+        if(action==="plugin_preferences"){
+          Object.assign(replies.check.find(row=>row.name===args.name),args);
+          return {value:true};
+        }
         if(action==="preferences") return {value:Object.assign(settings,args)};
         if(action==="ack") { acknowledged=args.keys; return {value:true}; }
         if(action==="scan") {
@@ -83,21 +88,27 @@ function render() {
   walk(plugin.content.type());
   return nodes;
 }
-function assertDisclaimerBefore(label) {
-  const nodes = render();
-  const notice = nodes.findIndex(n => n.props.role === "note");
-  const action = nodes.findIndex(n => n.type === "ButtonItem" && n.props.children === label);
-  assert.ok(notice >= 0 && notice < action, "Missing disclaimer before " + label);
-  const content = JSON.stringify(nodes[notice]);
-  for (const text of ["at your own risk", "does not endorse", "does not prove safety",
-    "data loss", "malware", "private data", "conflict with other software"]) {
-    assert.ok(content.includes(text), text);
-  }
+function buttons(){
+  return render().filter(n=>n.type==="ButtonItem").map(n=>n.props.children);
+}
+function assertFooter(){
+  const nodes=render();
+  assert.equal(nodes.at(-1).props.role,"link");
+  assert.equal(nodes.at(-1).props.children,"Full disclaimer");
+  assert.ok(!JSON.stringify(nodes).includes("at your own risk"));
 }
 async function click(label) {
-  const button=render().find(n=>n.type==="ButtonItem" && n.props.children===label);
+  const button=render().find(n=>n.props.onClick && n.props.children===label);
   assert.ok(button && !button.props.disabled, label);
   button.props.onClick();
+  await tick();
+}
+async function chooseOption(label,data){
+  const menu=render().find(n=>n.type==="DropdownItem" && n.props.label===label);
+  assert.ok(menu,label);
+  const entry=menu.props.rgOptions.find(o=>o.data===data);
+  assert.ok(entry);
+  menu.props.onChange(entry);
   await tick();
 }
 queued=[{key:"one",name:"Demo",tag:"v2"},{key:"two",name:"GitDeck",tag:"v0.1.4"}];
@@ -108,7 +119,9 @@ assert.equal(notices[0].playSound,false);
 queued=[];
 render();
 await tick();
-assert.ok(JSON.stringify(render()).includes("Last successful check"));
+assert.deepEqual(buttons(),["Discover","Library","Updates","Settings"]);
+assertFooter();
+await click("Settings");
 await click("Download settings");
 await click("Keep previous version • Off");
 assert.ok(cache.policy.backup);
@@ -118,21 +131,27 @@ assert.equal(cache.count,2);
 await click("Clear download cache");
 await click("Confirm clear cache");
 assert.equal(cache.count,0);
-await click("Hide download settings");
-await click("Update settings");
-await click("Every 6 hours");
+await click("Back");
+await chooseOption("Background checks",0);
+assert.equal(settings.hours,0);
+await chooseOption("Background checks",12);
 assert.equal(settings.hours,12);
 await click("Test notification");
 assert.match(notices.pop().body,/Test notification/);
 await click("Notifications on");
 assert.ok(!render().some(n=>n.props.children==="Test notification"));
 assert.equal(settings.notify,false);
-await click("Hide update settings");
+
 assert.equal(nativeCall,undefined);
 replies.self_check.preview=true;
-await click("Include prereleases");
+await chooseOption("GitDeck update channel","preview");
 assert.equal(replies.self_channel,"preview");
+await click("Back");
+await click("Updates");
+assert.ok(JSON.stringify(render()).includes("Last successful check"));
+assert.ok(JSON.stringify(render()).includes("GitDeck • Self-update"));
 assert.ok(JSON.stringify(render()).includes("Prerelease"));
+assert.ok(buttons().includes("Demo") && !buttons().includes("Second"));
 assert.equal(nativeCall,undefined);
 await click("Update GitDeck");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...selfArgs]);
@@ -148,7 +167,11 @@ await tick();
 assert.deepEqual(settlements.pop(),{digest:"hash",outcome:"cancel"});
 nativeCall=undefined;
 replies.self_check={version:"0.1.4",status:"Current"};
-await click("Use stable only");
+await click("Back");
+await click("Settings");
+await chooseOption("GitDeck update channel","stable");
+await click("Back");
+await click("Updates");
 assert.equal(replies.self_channel,"stable");
 assert.equal(nativeCall,undefined);
 await click("Check for updates");
@@ -157,20 +180,20 @@ replies.self_check = new Error("Offline");
 await click("Check for updates");
 const {readFileSync} = await import("node:fs");
 const version = JSON.parse(readFileSync("package.json","utf8")).version;
-assert.ok(render().some(n=>n.props.title==="GitDeck "+version));
+assert.ok(JSON.stringify(render()).includes("GitDeck "+version));
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
-assertDisclaimerBefore("Review update");
-await click("Read full disclaimer");
+assertFooter();
+await click("Full disclaimer");
 const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
 for (const clause of ["developers, maintainers and contributors", "elevated permissions",
     "To the extent permitted by law", "Australian Consumer Law"]) {
   assert.ok(fullText.includes(clause), clause);
 }
 assert.equal(nativeCall,undefined);
-await click("Hide full disclaimer");
+await click("Back");
 assert.ok(!JSON.stringify(render()).includes("Australian Consumer Law"));
-await click("Review update");
-assertDisclaimerBefore("Review replacement in Decky");
+await click("Demo");
+assertFooter();
 assert.equal(nativeCall,undefined);
 await click("Review replacement in Decky");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...args]);
@@ -182,20 +205,37 @@ await tick();
 assert.deepEqual(settlements.pop(),{digest:"hash",outcome:"confirmed"});
 assert.equal(promptHandler,undefined);
 nativeCall=undefined;
+await click("Back");
+await click("Library");
+assert.equal(render().filter(n=>n.props.role==="tab").length,2);
+await click("Second");
+await chooseOption("Plugin update channel","preview");
+assert.equal(replies.check[1].channel,"preview");
+assert.equal(replies.self_channel,"stable");
+await click("Pause tracking");
+assert.ok(replies.check[1].paused);
+await click("Resume tracking");
+assert.ok(!replies.check[1].paused);
+await click("Demo");
+assert.ok(buttons().includes("View release"));
+await click("View release");
+await click("Back");
 await click("Uninstall…");
-assertDisclaimerBefore("Confirm uninstall");
+assertFooter();
 await click("Cancel");
 assert.equal(nativeCall,undefined);
+await click("Back");
+await click("Discover");
 render().find(n=>n.type==="TextField").props.onChange({target:{value:"Demo"}});
 await click("Search GitHub");
-assertDisclaimerBefore(repo);
+assertFooter();
 replies.release.files.push({id:2,file:"Alternate.zip",size:12});
 replies.prepare.current = "";
 await click(repo);
-assertDisclaimerBefore("Demo.zip");
+assertFooter();
 await click("Demo.zip");
-assertDisclaimerBefore("Install with Decky");
-await click("Back to GitDeck");
+assertFooter();
+await click("Back");
 assert.equal(nativeCall,undefined);
 console.log("Panel smoke test passed: search, ZIP review, update handoff and removal cancellation.");
 

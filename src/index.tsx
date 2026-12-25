@@ -2,6 +2,8 @@ import { callable, definePlugin, toaster } from "@decky/api";
 import {
   afterPatch,
   ButtonItem,
+  DropdownItem,
+  Focusable,
   PanelSection,
   PanelSectionRow,
   TextField,
@@ -26,7 +28,18 @@ type SelfUpdate = {
   tag?: string;
   asset?: { digest: string };
 };
+type Page =
+  | "GitDeck"
+  | "Discover"
+  | "Library"
+  | "Updates"
+  | "Settings"
+  | "Downloads"
+  | "Link plugin";
 type Row = {
+  preview?: boolean;
+  channel?: Channel;
+  paused?: boolean;
   name: string;
   version: string;
   repo: string;
@@ -34,7 +47,7 @@ type Row = {
   tag?: string;
 };
 type Asset = { id: number; file: string; size: number };
-type Release = { repo: string; tag: string; files: Asset[] };
+type Release = { preview?: boolean; repo: string; tag: string; files: Asset[] };
 type Preview = Row & {
   current: string;
   digest: string;
@@ -52,7 +65,12 @@ async function rpc<T>(action: string, args: Args = {}): Promise<T> {
   return result.value as T;
 }
 
-type Preferences = { hours: number; notify: boolean; last: number; retry: number };
+type Preferences = {
+  hours: number;
+  notify: boolean;
+  last: number;
+  retry: number;
+};
 type Scan = {
   rows: Row[];
   own: SelfUpdate;
@@ -74,17 +92,24 @@ function startScheduler() {
     try {
       const scan = await rpc<Scan | null>("scan", { scheduled: true });
       if (stopped || !scan) return;
-      subscribers.forEach(listener => listener(scan));
+      subscribers.forEach((listener) => listener(scan));
       const alerts = scan.alerts;
       if (!alerts.length) return;
       toaster.toast({
-        title: alerts.length === 1 ? "GitDeck • Update available" : "GitDeck • " + alerts.length + " new updates",
-        body: alerts.slice(0, 2).map(a => a.name + " " + a.tag).join(", ") +
+        title:
+          alerts.length === 1
+            ? "GitDeck • Update available"
+            : "GitDeck • " + alerts.length + " new updates",
+        body:
+          alerts
+            .slice(0, 2)
+            .map((a) => a.name + " " + a.tag)
+            .join(", ") +
           (alerts.length > 2 ? " and " + (alerts.length - 2) + " more" : ""),
         playSound: false,
         showToast: true,
       });
-      await rpc("ack", { keys: alerts.map(a => a.key) });
+      await rpc("ack", { keys: alerts.map((a) => a.key) });
     } catch (error) {
       console.warn("GitDeck background check failed", error);
     } finally {
@@ -115,8 +140,18 @@ function native(action: "install" | "uninstall") {
 }
 
 type Cleanup = "install" | "update" | "cancel" | "backup";
-type Cache = { size: number; count: number; protected: number; policy: Record<Cleanup, boolean> };
-type PromptListener = (name: string, version: string, id: string, digest: string) => void;
+type Cache = {
+  size: number;
+  count: number;
+  protected: number;
+  policy: Record<Cleanup, boolean>;
+};
+type PromptListener = (
+  name: string,
+  version: string,
+  id: string,
+  digest: string,
+) => void;
 type Router = {
   call: (...args: unknown[]) => Promise<unknown>;
   addEventListener: (event: string, listener: PromptListener) => void;
@@ -137,7 +172,12 @@ function stopObserving() {
 
 function observeInstall(args: unknown[]) {
   const backend = (window as unknown as { DeckyBackend?: Router }).DeckyBackend;
-  if (!backend?.addEventListener || !backend.call || !backend.removeEventListener) return;
+  if (
+    !backend?.addEventListener ||
+    !backend.call ||
+    !backend.removeEventListener
+  )
+    return;
   waiting.set(String(args[3]), args);
   if (detach) return;
   const event = "loader/add_plugin_install_prompt";
@@ -155,14 +195,18 @@ function observeInstall(args: unknown[]) {
     const cancel = route === "utilities/cancel_plugin_install";
     if (digest && (cancel || route === "utilities/confirm_plugin_install")) {
       prompts.delete(id);
-      void Promise.resolve(result).then(
-        () => rpc("settle", { digest, outcome: cancel ? "cancel" : "confirmed" }),
-        () => rpc("settle", { digest, outcome: "unknown" }),
-      ).then(() => cacheListeners.forEach(fn => fn()))
-        .catch(error => console.warn("GitDeck cleanup deferred", error));
-      if (!prompts.size && !waiting.size) queueMicrotask(() => {
-        if (!prompts.size && !waiting.size) stopObserving();
-      });
+      void Promise.resolve(result)
+        .then(
+          () =>
+            rpc("settle", { digest, outcome: cancel ? "cancel" : "confirmed" }),
+          () => rpc("settle", { digest, outcome: "unknown" }),
+        )
+        .then(() => cacheListeners.forEach((fn) => fn()))
+        .catch((error) => console.warn("GitDeck cleanup deferred", error));
+      if (!prompts.size && !waiting.size)
+        queueMicrotask(() => {
+          if (!prompts.size && !waiting.size) stopObserving();
+        });
     }
     return result;
   });
@@ -173,9 +217,15 @@ function observeInstall(args: unknown[]) {
   backend.addEventListener(event, prompt);
 }
 
-async function submit(install: (...args: unknown[]) => Promise<void>, args: unknown[]) {
-  try { observeInstall(args); }
-  catch (error) { console.warn("GitDeck will reconcile downloads on restart", error); }
+async function submit(
+  install: (...args: unknown[]) => Promise<void>,
+  args: unknown[],
+) {
+  try {
+    observeInstall(args);
+  } catch (error) {
+    console.warn("GitDeck will reconcile downloads on restart", error);
+  }
   try {
     await install(...args);
   } catch (error) {
@@ -190,17 +240,21 @@ function Panel() {
   const [cache, setCache] = useState<Cache>();
   const [confirmClear, setConfirmClear] = useState(false);
   function updateCache() {
-    void rpc<Cache>("downloads").then(next => setCache(current => current ? next : current)).catch(console.warn);
+    void rpc<Cache>("downloads")
+      .then((next) => setCache((current) => (current ? next : current)))
+      .catch(console.warn);
   }
   function cacheToggle(key: Cleanup, label: string) {
     if (!cache) return null;
     return button(label + (cache.policy[key] ? " • On" : " • Off"), () =>
       run("Saving…", async () => {
         setCache(await rpc<Cache>("downloads", { [key]: !cache.policy[key] }));
-      }));
+      }),
+    );
   }
   const [prefs, setPrefs] = useState<Preferences>();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [page, setPage] = useState<Page>("GitDeck");
+  const [selection, setSelection] = useState("");
   const [partial, setPartial] = useState(false);
   const [channel, setChannel] = useState<Channel>("stable");
   const [own, setOwn] = useState<SelfUpdate>();
@@ -214,7 +268,6 @@ function Panel() {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [expanded, setExpanded] = useState(false);
-  const [showAll, setShowAll] = useState(false);
 
   async function run(label: string, work: () => Promise<void>) {
     if (busy) return;
@@ -250,11 +303,14 @@ function Panel() {
   }
   async function checkSelf(force: boolean, choice: Channel) {
     setOwn(undefined);
-    setChannel(await rpc<Channel>("self_channel", {channel:choice}));
+    setChannel(await rpc<Channel>("self_channel", { channel: choice }));
     try {
       setOwn(await rpc<SelfUpdate>("self_check", { force }));
     } catch (error) {
-      setOwn({version:installedVersion, status:"Update check failed. " + String(error)});
+      setOwn({
+        version: installedVersion,
+        status: "Update check failed. " + String(error),
+      });
     }
     setPrefs(await rpc<Preferences>("preferences"));
   }
@@ -267,12 +323,17 @@ function Panel() {
     subscribers.add(applyScan);
     cacheListeners.add(updateCache);
     void run("Checking installed versions…", () => refresh());
-    return () => { subscribers.delete(applyScan); cacheListeners.delete(updateCache); };
+    return () => {
+      subscribers.delete(applyScan);
+      cacheListeners.delete(updateCache);
+    };
   }, []);
   useEffect(() => {
     if (!preview) return;
     const digest = preview.digest;
-    return () => { void rpc("abandon", { digest }).catch(console.warn); };
+    return () => {
+      void rpc("abandon", { digest }).catch(console.warn);
+    };
   }, [preview?.digest]);
   async function prepare(rel: Release, asset: Asset, expected: string) {
     setPreview(
@@ -280,7 +341,7 @@ function Panel() {
     );
   }
   async function choose(repo: string, expected: string) {
-    const rel = await rpc<Release>("release", { repo });
+    const rel = await rpc<Release>("release", { repo, expected });
     setRelease(rel);
     setTarget(expected);
     if (rel.files.length === 1) await prepare(rel, rel.files[0], expected);
@@ -312,222 +373,476 @@ function Panel() {
       </div>
     </PanelSectionRow>
   );
-  const riskNotice = (
-    <>
-      <PanelSectionRow>
-        <div
-          role="note"
-          style={{
-            borderLeft: "3px solid #ffc466",
-            padding: "4px 10px",
-            margin: "8px 0",
-            fontSize: 14,
-            lineHeight: 1.4,
-          }}
-        >
-          <strong style={{ color: "#ffc466" }}>
-            Plugin risks and liability
-          </strong>
-          <div>{disclaimer}</div>
-        </div>
-      </PanelSectionRow>
-      {button(expanded ? "Hide full disclaimer" : "Read full disclaimer", () =>
-        setExpanded(!expanded),
-      )}
-      {expanded &&
-        fullNotice.map((paragraph) => (
-          <PanelSectionRow key={paragraph}>
-            <div style={{ fontSize: 14, lineHeight: 1.45, padding: "5px 0" }}>
-              {paragraph}
-            </div>
-          </PanelSectionRow>
-        ))}
-    </>
+  const linked = rows.filter((row) => row.repo);
+  const current = linked.find((row) => row.name === selection) ?? linked[0];
+  const pending = linked.filter(
+    (row) => !row.paused && row.status === "Update available",
   );
-  const linked = rows.filter((r) => r.repo);
-  const updates = linked.filter((r) => r.status === "Update available");
-  const detail = preview || release || remove || target || results.length > 0;
+  const count = pending.length + (own?.asset ? 1 : 0);
+  const detail = Boolean(release || preview || remove);
+  function go(next: Page) {
+    home();
+    setConfirmClear(false);
+    setPage(next);
+  }
+  function back() {
+    if (busy) return;
+    if (expanded) return setExpanded(false);
+    if (remove) return setRemove(undefined);
+    if (preview || release) {
+      if (preview)
+        void rpc("abandon", { digest: preview.digest }).catch(console.warn);
+      setPreview(undefined);
+      setMessage("");
+      if (!preview || release?.files.length === 1) {
+        setRelease(undefined);
+        if (page !== "Link plugin") setTarget("");
+      }
+      return;
+    }
+    if (page === "Link plugin" && target) return home();
+    if (page === "Discover" && results.length) return home();
+    go(
+      page === "Downloads"
+        ? "Settings"
+        : page === "Link plugin"
+          ? "Library"
+          : "GitDeck",
+    );
+  }
+  const choices = [
+    { data: "stable", label: "Stable only" },
+    { data: "preview", label: "Stable + prereleases" },
+  ];
+  function channelMenu(
+    label: string,
+    selected: Channel,
+    change: (choice: Channel) => void,
+  ) {
+    return (
+      <PanelSectionRow>
+        <DropdownItem
+          label={label}
+          layout="below"
+          selectedOption={selected}
+          rgOptions={choices}
+          disabled={!!busy}
+          onChange={(option) => change(option.data)}
+        />
+      </PanelSectionRow>
+    );
+  }
+  function setPlugin(row: Row, patch: { channel?: Channel; paused?: boolean }) {
+    return run("Saving plugin settings…", async () => {
+      await rpc("plugin_preferences", {
+        name: row.name,
+        repo: row.repo,
+        ...patch,
+      });
+      await refresh();
+    });
+  }
+  const title = expanded
+    ? "Full disclaimer"
+    : remove
+      ? "Confirm removal"
+      : preview
+        ? "Review package"
+        : release
+          ? "Release files"
+          : page;
+  const canBack = expanded || page !== "GitDeck";
   return (
-    <>
-      <PanelSection
-        title={
-          preview
-            ? "Review package"
-            : remove
-              ? "Confirm removal"
-              : release
-                ? "Release files"
-                : "GitHub releases"
+    <Focusable
+      flow-children="vertical"
+      onCancel={(event) => {
+        if (canBack) {
+          event.stopPropagation();
+          event.preventDefault();
+          back();
         }
+      }}
+    >
+      <PanelSection
+        title={title === "GitDeck" ? "GitDeck " + installedVersion : title}
       >
-        {detail && button("Back to GitDeck", () => {
-          if (!preview) return home();
-          void run("Closing preview…", async () => {
-            await rpc("abandon", {digest: preview.digest});
-            home();
-          });
-        })}
-        {(busy || message) && note(busy || message)}
-        {preview ? (
+        {canBack && button("Back", back)}
+        {!expanded && (busy || message) && note(busy || message)}
+        {expanded ? (
           <>
-            {note(
-              preview.name +
-                "\n" +
-                preview.repo +
-                " • " +
-                preview.tag +
-                "\n" +
-                preview.file,
+            {note(disclaimer)}
+            {fullNotice.map((paragraph) => (
+              <PanelSectionRow key={paragraph}>
+                <Focusable
+                  tabIndex={0}
+                  style={{ fontSize: 14, lineHeight: 1.45, padding: "6px 0" }}
+                >
+                  {paragraph}
+                </Focusable>
+              </PanelSectionRow>
+            ))}
+          </>
+        ) : detail ||
+          page === "Discover" ||
+          (page === "Link plugin" && target) ? (
+          <>
+            {preview ? (
+              <>
+                {note(
+                  (preview.preview ? "PRERELEASE • " : "") +
+                    preview.name +
+                    "\n" +
+                    preview.repo +
+                    " • " +
+                    preview.tag +
+                    "\n" +
+                    preview.file,
+                )}
+                {note(
+                  (preview.current ? preview.current + " → " : "Version ") +
+                    preview.version +
+                    "\n" +
+                    (preview.verified
+                      ? "GitHub SHA-256 matched"
+                      : "No upstream checksum") +
+                    (preview.root ? "\nRequests root access" : ""),
+                )}
+                {preview.current &&
+                  note("Replacing a plugin may change its data.")}
+                {preview.current &&
+                  !linked.some((r) => r.name === preview.name) &&
+                  button("Track without installing", () =>
+                    run("Saving source…", async () => {
+                      await rpc("link", { digest: preview.digest });
+                      setPage("Library");
+                      setSelection(preview.name);
+                      home();
+                      await refresh();
+                    }),
+                  )}
+                {button(
+                  preview.current
+                    ? "Review replacement in Decky"
+                    : "Install with Decky",
+                  () =>
+                    run("Opening Decky…", async () => {
+                      const install = native("install");
+                      const args = await rpc<unknown[]>("install", {
+                        digest: preview.digest,
+                      });
+                      await submit(install, args);
+                      home();
+                      setMessage(
+                        "After Decky finishes, open Updates and check again.",
+                      );
+                    }),
+                )}
+              </>
+            ) : remove ? (
+              <>
+                {note(
+                  "Remove " +
+                    remove.name +
+                    " " +
+                    remove.version +
+                    "? Decky will run its uninstall procedure. Plugin data may be lost.",
+                )}
+                {button("Cancel", home)}
+                {button("Confirm uninstall", () =>
+                  run("Removing plugin…", async () => {
+                    await native("uninstall")(remove.name);
+                    const inventory = await rpc<Row[]>("inventory");
+                    if (inventory.some((r) => r.name === remove.name))
+                      throw Error("Plugin is still installed.");
+                    await rpc("unlink", { name: remove.name });
+                    home();
+                    await refresh();
+                  }),
+                )}
+              </>
+            ) : release ? (
+              <>
+                {note(
+                  (release.preview ? "PRERELEASE • " : "") +
+                    release.repo +
+                    " • " +
+                    release.tag,
+                )}
+                {!release.files.length &&
+                  note(
+                    "This release has no packaged ZIP. Source archives are unsupported.",
+                  )}
+                {release.files.map((a) =>
+                  button(
+                    a.file,
+                    () =>
+                      run("Checking ZIP…", () => prepare(release, a, target)),
+                    (a.size / 1048576).toFixed(1) + " MiB",
+                  ),
+                )}
+              </>
+            ) : (
+              <>
+                {target && note("Match the installed copy of " + target)}
+                <PanelSectionRow>
+                  <TextField
+                    value={query}
+                    disabled={!!busy}
+                    placeholder="Name or owner/repo"
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </PanelSectionRow>
+                {button("Search GitHub", () =>
+                  run("Searching…", async () => {
+                    setResults([]);
+                    const repos = await rpc<string[]>("search", { query });
+                    if (!repos.length)
+                      setMessage("No results. Try owner/repo.");
+                    setResults(repos);
+                  }),
+                )}
+
+                {results.map((repo) =>
+                  button(repo, () =>
+                    run("Checking release…", () => choose(repo, target)),
+                  ),
+                )}
+              </>
             )}
-            {note(
-              (preview.current ? preview.current + " → " : "Version ") +
-                preview.version +
-                "\n" +
-                (preview.verified
-                  ? "GitHub SHA-256 matched"
-                  : "No upstream checksum") +
-                (preview.root ? "\nRequests root access" : ""),
-            )}
-            {riskNotice}
-            {note(
-              "Updates can run uninstall hooks and change data. GitDeck saves the source before Decky asks for confirmation.",
-            )}
-            {preview.current &&
-              !linked.some((r) => r.name === preview.name) &&
-              button("Track without installing", () =>
-                run("Saving source…", async () => {
-                  await rpc("link", { digest: preview.digest });
-                  home();
-                  await refresh();
-                }),
-              )}
+          </>
+        ) : page === "GitDeck" ? (
+          <>
+            {button("Discover", () => go("Discover"))}
+            {button("Library", () => go("Library"), linked.length + " linked")}
             {button(
-              preview.current
-                ? "Review replacement in Decky"
-                : "Install with Decky",
-              () =>
-                run("Opening Decky…", async () => {
-                  const install = native("install");
-                  const args = await rpc<unknown[]>("install", {
-                    digest: preview.digest,
-                  });
-                  await submit(install, args);
-                  home();
-                  setMessage(
-                    "After Decky finishes, check versions below to verify installation.",
-                  );
-                }),
+              "Updates",
+              () => go("Updates"),
+              count + " pending" + (partial ? " • Incomplete check" : ""),
             )}
+            {button("Settings", () => go("Settings"))}
           </>
-        ) : remove ? (
+        ) : page === "Library" ? (
           <>
-            {note(
-              "Remove " +
-                remove.name +
-                " " +
-                remove.version +
-                "? Decky will run its uninstall procedure. Plugin data may be lost.",
-            )}
-            {riskNotice}
-            {button("Cancel", home)}
-            {button("Confirm uninstall", () =>
-              run("Removing plugin…", async () => {
-                await native("uninstall")(remove.name);
-                const inventory = await rpc<Row[]>("inventory");
-                if (inventory.some((r) => r.name === remove.name))
-                  throw Error("Plugin is still installed.");
-                await rpc("unlink", { name: remove.name });
-                home();
-                await refresh();
-              }),
-            )}
-          </>
-        ) : release ? (
-          <>
-            {note(release.repo + " • " + release.tag)}
-            {!release.files.length &&
+            {current ? (
+              <>
+                <PanelSectionRow>
+                  <Focusable
+                    role="tablist"
+                    aria-label="Linked plugins"
+                    flow-children="horizontal"
+                    style={{
+                      display: "flex",
+                      gap: 6,
+                      overflowX: "auto",
+                      padding: "5px 2px",
+                    }}
+                  >
+                    {linked.map((row) => {
+                      const active = row.name === current.name;
+                      return (
+                        <Focusable
+                          key={row.name}
+                          role="tab"
+                          tabIndex={0}
+                          aria-selected={active}
+                          onFocus={(event) => {
+                            event.currentTarget.scrollIntoView({
+                              inline: "nearest",
+                              block: "nearest",
+                            });
+                            setSelection(row.name);
+                          }}
+                          onActivate={() => setSelection(row.name)}
+                          onClick={() => setSelection(row.name)}
+                          style={{
+                            flex: "0 0 auto",
+                            maxWidth: 185,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            fontSize: 14,
+                            fontWeight: 600,
+                            padding: "8px 10px",
+                            borderRadius: 4,
+                            background: active ? "#135572" : "#243345",
+                            borderBottom: active
+                              ? "3px solid #66dbff"
+                              : "3px solid transparent",
+                          }}
+                        >
+                          {row.name}
+                        </Focusable>
+                      );
+                    })}
+                  </Focusable>
+                </PanelSectionRow>
+                {note(
+                  current.name +
+                    " • " +
+                    current.version +
+                    "\n" +
+                    current.repo +
+                    "\n" +
+                    (current.status || "Checking…") +
+                    (current.tag ? " • " + current.tag : "") +
+                    (current.preview ? " • Prerelease" : ""),
+                )}
+                {channelMenu(
+                  "Plugin update channel",
+                  current.channel || "stable",
+                  (choice) => setPlugin(current, { channel: choice }),
+                )}
+                {button("View release", () =>
+                  run("Checking release…", () =>
+                    choose(current.repo, current.name),
+                  ),
+                )}
+                {button(
+                  current.paused ? "Resume tracking" : "Pause tracking",
+                  () => setPlugin(current, { paused: !current.paused }),
+                )}
+                {button("Uninstall…", () => setRemove(current))}
+                {button(
+                  "Unlink repository",
+                  () =>
+                    run("Unlinking…", async () => {
+                      await rpc("unlink", { name: current.name });
+                      await refresh();
+                    }),
+                  "Keeps the plugin installed.",
+                )}
+              </>
+            ) : (
               note(
-                "This stable release has no packaged ZIP. Source archives are unsupported.",
-              )}
-            {release.files.length > 0 && riskNotice}
-            {release.files.map((a) =>
-              button(
-                a.file,
-                () => run("Checking ZIP…", () => prepare(release, a, target)),
-                (a.size / 1048576).toFixed(1) + " MiB",
-              ),
+                "No linked plugins yet. Install one in Discover or link an existing copy.",
+              )
             )}
+            {button("Link installed plugin", () => go("Link plugin"))}
           </>
-        ) : (
+        ) : page === "Link plugin" ? (
           <>
-            {target && note("Match the installed copy of " + target)}
-            <PanelSectionRow>
-              <TextField
-                value={query}
-                disabled={!!busy}
-                placeholder="Name or owner/repo"
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </PanelSectionRow>
-            {button("Search GitHub", () =>
-              run("Searching…", async () => {
-                setResults([]);
-                const repos = await rpc<string[]>("search", { query });
-                if (!repos.length) setMessage("No results. Try owner/repo.");
-                setResults(repos);
-              }),
-            )}
-            {(results.length > 0 || (!detail && linked.length > 0)) &&
-              riskNotice}
-            {results.length > 0 &&
-              note(
-                "Selecting a repository downloads its latest stable ZIP for inspection if there is only one.",
-              )}
-            {results.map((repo) =>
-              button(repo, () =>
-                run("Finding and checking release…", () =>
-                  choose(repo, target),
+            {!rows.some((row) => !row.repo) &&
+              note("No unlinked plugins found.")}
+            {rows
+              .filter((row) => !row.repo)
+              .map((row) =>
+                button(
+                  row.name,
+                  () => {
+                    setTarget(row.name);
+                    setQuery(row.name);
+                  },
+                  "Installed " + row.version,
                 ),
-              ),
-            )}
+              )}
           </>
-        )}
-      </PanelSection>
-      {!detail && (
-        <>
-          <PanelSection
-            title={
-              "Tracked • " + linked.length + "   Updates • " + (updates.length + (own?.asset ? 1 : 0))
-            }
-          >
-            {prefs && note(prefs.last
-              ? "Last successful check • " + new Date(prefs.last * 1000).toLocaleString()
-              : "No successful check yet")}
-            {prefs && prefs.retry * 1000 > Date.now()
-              ? note("GitHub rate limit • Retry after " + new Date(prefs.retry * 1000).toLocaleTimeString())
-              : partial && note("Some checks failed. The update count may be incomplete.")}
+        ) : page === "Updates" ? (
+          <>
             {button("Check for updates", () =>
               run("Refreshing…", () => refresh(true)),
             )}
-            {!linked.length &&
+            {prefs &&
               note(
-                "Search above to install a plugin or link an existing one below.",
+                prefs.last
+                  ? "Last successful check • " +
+                      new Date(prefs.last * 1000).toLocaleString()
+                  : "No successful check yet",
               )}
-          </PanelSection>
-          {prefs && <PanelSection title="Settings">
-            {button(settingsOpen ? "Hide update settings" : "Update settings",
-              () => setSettingsOpen(!settingsOpen))}
-            {settingsOpen && <>
-              {note("Background checks run while Decky is active. Updates always require confirmation.")}
-              {button(prefs.hours ? "Every " + prefs.hours + (prefs.hours === 1 ? " hour" : " hours") : "Background checks off",
-                () => {
-                  const options = [0, 1, 6, 12, 24];
-                  return configure({hours: options[(options.indexOf(prefs.hours) + 1) % options.length]});
-                }, "Select to cycle through intervals or turn checks off.")}
-              {button(prefs.notify ? "Notifications on" : "Notifications off",
-                () => configure({notify: !prefs.notify}),
-                "New updates are grouped in a silent notification.")}
-              {prefs.notify && button("Test notification", () =>
+            {prefs && prefs.retry * 1000 > Date.now()
+              ? note(
+                  "GitHub limit • Retry after " +
+                    new Date(prefs.retry * 1000).toLocaleTimeString(),
+                )
+              : partial &&
+                note("Some checks failed. The update count may be incomplete.")}
+            {own?.asset && (
+              <>
+                <PanelSectionRow>
+                  <div
+                    style={{
+                      padding: "12px",
+                      background: "#103e54",
+                      borderLeft: "4px solid #5ee3ff",
+                      borderRadius: 4,
+                    }}
+                  >
+                    <strong style={{ color: "#8be9ff" }}>
+                      GitDeck • Self-update
+                    </strong>
+                    <div style={{ fontSize: 15, marginTop: 5 }}>
+                      {own.version} → {own.tag}
+                      {own.preview ? " • Prerelease" : ""}
+                    </div>
+                  </div>
+                </PanelSectionRow>
+
+                {button("Update GitDeck", () =>
+                  run("Verifying GitDeck…", async () => {
+                    const install = native("install");
+                    const args = await rpc<unknown[]>("self_install", {
+                      tag: own.tag,
+                      digest: own.asset?.digest,
+                    });
+                    await submit(install, args);
+                    setMessage(
+                      "Confirm in Decky. Reopen GitDeck after it reloads to verify the version.",
+                    );
+                  }),
+                )}
+              </>
+            )}
+            {!own?.asset &&
+              own &&
+              note("GitDeck " + own.version + " • " + own.status)}
+            {!count && !partial && !busy && note("No pending updates.")}
+            {pending.length > 0 && note("Plugin updates • " + pending.length)}
+            {pending.map((row) => (
+              <PanelSectionRow key={row.name}>
+                <ButtonItem
+                  layout="below"
+                  disabled={!!busy}
+                  description={
+                    row.version +
+                    " → " +
+                    row.tag +
+                    (row.preview ? " • Prerelease" : "")
+                  }
+                  onClick={() =>
+                    run("Checking release…", () => choose(row.repo, row.name))
+                  }
+                >
+                  {row.name}
+                </ButtonItem>
+              </PanelSectionRow>
+            ))}
+          </>
+        ) : page === "Settings" && prefs ? (
+          <>
+            {channelMenu("GitDeck update channel", channel, (choice) =>
+              run("Checking GitDeck…", () => checkSelf(true, choice)),
+            )}
+            <PanelSectionRow>
+              <DropdownItem
+                label="Background checks"
+                layout="below"
+                disabled={!!busy}
+                selectedOption={prefs.hours}
+                rgOptions={[0, 1, 6, 12, 24].map((data) => ({
+                  data,
+                  label: data
+                    ? "Every " + data + (data === 1 ? " hour" : " hours")
+                    : "Off",
+                }))}
+                onChange={(option) => configure({ hours: option.data })}
+              />
+            </PanelSectionRow>
+            {button(
+              prefs.notify ? "Notifications on" : "Notifications off",
+              () => configure({ notify: !prefs.notify }),
+              "New updates are grouped in a silent notification.",
+            )}
+            {prefs.notify &&
+              button("Test notification", () =>
                 run("Sending test…", async () => {
                   toaster.toast({
                     title: "GitDeck",
@@ -535,104 +850,77 @@ function Panel() {
                     showToast: true,
                     playSound: false,
                   });
-                })
-              )}
-            </>}
-          </PanelSection>}
-          <PanelSection title="Downloads">
-            {button(cache ? "Hide download settings" : "Download settings", () => {
-              setConfirmClear(false);
-              if (cache) setCache(undefined);
-              else void run("Reading cache…", async () => setCache(await rpc<Cache>("downloads")));
-            })}
-            {cache && <>
-              {note(cache.count + " ZIPs • " + (cache.size / 1048576).toFixed(2) +
-                " MiB / 256 MiB" + (cache.protected ? "\n" + cache.protected + " pending • Protected" : ""))}
-              {cacheToggle("install", "Delete after install")}
-              {cacheToggle("update", "Delete after update")}
-              {cacheToggle("cancel", "Delete on cancel")}
-              {note("Unused ZIPs expire after 24 hours. Clearing skips pending installs and backups.")}
-              {confirmClear ? <>
-                {button("Keep downloads", () => setConfirmClear(false))}
-                {button("Confirm clear cache", () => run("Clearing…", async () => {
-                  setCache(await rpc<Cache>("clear_cache"));
-                  setConfirmClear(false);
-                }))}
-              </> : button("Clear download cache", () => setConfirmClear(true))}
-              {cacheToggle("backup", "Keep previous version")}
-              {note("Saves one previous plugin ZIP per plugin in data/GitDeck/backups. Settings and game files are excluded. Restore manually through Decky.")}
-            </>}
-          </PanelSection>
-          {own && (
-            <PanelSection title={"GitDeck " + own.version}>
-              {note(channel === "preview" ? "Update channel • Stable + prereleases" : "Update channel • Stable only")}
-              {button(
-                channel === "preview" ? "Use stable only" : "Include prereleases",
-                () => run("Checking GitDeck releases…", () =>
-                  checkSelf(true, channel === "preview" ? "stable" : "preview")
-                ),
-              )}
-              {note(own.status + (own.tag ? " • " + own.tag : "") + (own.preview ? " • Prerelease" : ""))}
-              {own.preview && own.asset && note("This is a test build. Switching to stable later will not downgrade GitDeck.")}
-              {own.asset && <>
-                {note("CommitRegretRepeat/GitDeck\nDecky will ask for confirmation and reload GitDeck. Keep a backup of your settings.")}
-                {button("Update GitDeck", () => run("Verifying GitDeck…", async () => {
-                  const install = native("install");
-                  const args = await rpc<unknown[]>("self_install", {tag:own.tag,digest:own.asset?.digest});
-                  await submit(install, args);
-                  setMessage("Confirm in Decky. Reopen GitDeck after it reloads to verify the version.");
-                }))}
-              </>}
-            </PanelSection>
-          )}
-          {linked.map((row) => (
-            <PanelSection key={row.name} title={row.name}>
-              {note(
-                row.repo +
-                  "\nInstalled " +
-                  row.version +
-                  (row.tag ? " • Latest " + row.tag : "") +
-                  "\n" +
-                  (row.status || "Checking…"),
-              )}
-              {button(
-                row.status === "Update available"
-                  ? "Review update"
-                  : "View release",
-                () =>
-                  run("Checking release…", () => choose(row.repo, row.name)),
-              )}
-              {button("Stop tracking", () =>
-                run("Forgetting source…", async () => {
-                  await rpc("unlink", { name: row.name });
-                  await refresh();
                 }),
               )}
-              {button("Uninstall…", () => setRemove(row))}
-            </PanelSection>
-          ))}
-          <PanelSection title="Already installed">
-            {button(showAll ? "Hide plugins" : "Link installed plugin", () =>
-              setShowAll(!showAll),
+
+            {button("Download settings", () =>
+              run("Reading cache…", async () => {
+                setCache(await rpc<Cache>("downloads"));
+                go("Downloads");
+              }),
             )}
-            {showAll &&
-              rows
-                .filter((r) => !r.repo)
-                .map((r) =>
-                  button(
-                    r.name,
-                    () => {
-                      setTarget(r.name);
-                      setQuery(r.name);
-                      setMessage("");
-                    },
-                    "Installed " + r.version,
-                  ),
+          </>
+        ) : page === "Downloads" ? (
+          <>
+            {cache && (
+              <>
+                {note(
+                  cache.count +
+                    " ZIPs • " +
+                    (cache.size / 1048576).toFixed(2) +
+                    " MiB / 256 MiB" +
+                    (cache.protected
+                      ? "\n" + cache.protected + " pending • Protected"
+                      : ""),
                 )}
-          </PanelSection>
-        </>
+                {cacheToggle("install", "Delete after install")}
+                {cacheToggle("update", "Delete after update")}
+                {cacheToggle("cancel", "Delete on cancel")}
+                {note(
+                  "Unused ZIPs expire after 24 hours. Clearing skips pending installs and backups.",
+                )}
+                {confirmClear ? (
+                  <>
+                    {button("Keep downloads", () => setConfirmClear(false))}
+                    {button("Confirm clear cache", () =>
+                      run("Clearing…", async () => {
+                        setCache(await rpc<Cache>("clear_cache"));
+                        setConfirmClear(false);
+                      }),
+                    )}
+                  </>
+                ) : (
+                  button("Clear download cache", () => setConfirmClear(true))
+                )}
+                {cacheToggle("backup", "Keep previous version")}
+                {note(
+                  "Saves one previous plugin ZIP per plugin in data/GitDeck/backups. Settings and game files are excluded. Restore manually through Decky.",
+                )}
+              </>
+            )}
+          </>
+        ) : null}
+      </PanelSection>
+      {!expanded && (
+        <PanelSectionRow>
+          <Focusable
+            role="link"
+            tabIndex={0}
+            onActivate={() => setExpanded(true)}
+            onClick={() => setExpanded(true)}
+            style={{
+              textAlign: "center",
+              textDecoration: "underline",
+              color: "#b6ccdc",
+              fontSize: 13,
+              padding: "14px 0",
+            }}
+          >
+            Full disclaimer
+          </Focusable>
+        </PanelSectionRow>
       )}
-    </>
+    </Focusable>
   );
 }
 

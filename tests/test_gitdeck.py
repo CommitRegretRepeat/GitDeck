@@ -439,3 +439,58 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.time,"time",return_value=main.time.time()+90000):
             await fresh._main()
         self.assertFalse(path.exists())
+
+    async def test_plugin_channel_isolation(self):
+        self.install_fixture()
+        self.init_link()
+        choice=dict(name="Demo",repo="o/r",channel="preview")
+        self.plugin._dispatch("plugin_preferences",choice)
+        fresh=main.Plugin()
+        await fresh._main()
+        self.assertEqual(fresh.channel,"stable")
+        self.assertEqual(fresh._inventory()[0]["channel"],"preview")
+        fresh._dispatch("plugin_preferences",dict(choice,paused=True))
+        with patch.object(fresh,"_release") as request:
+            self.assertEqual(fresh._dispatch("check",{})[0]["status"],"Tracking paused")
+            request.assert_not_called()
+        fresh._dispatch("unlink",choice)
+        self.assertEqual(fresh._inventory()[0]["channel"],"stable")
+
+    def test_channel_release_asset_and_background(self):
+        self.install_fixture()
+        self.init_link()
+        self.own_release()
+        self.asset.update(browser_download_url="https://github.com/o/r/releases/download/v1.10.0-rc.1/Demo.zip",
+                          name="Demo.zip")
+        self.data=package()
+        self.asset.update(size=len(self.data),digest="sha256:"+hashlib.sha256(self.data).hexdigest())
+        stable=dict(tag_name="v1.9.0",assets=[self.asset])
+        beta=dict(tag_name="v1.10.0-rc.1",prerelease=True,assets=[self.asset])
+        def response(url,*args):
+            if url.endswith(".zip"):
+                return self.data
+            if "per_page" in url:
+                self.assertIn("/o/r/",url)
+                return json.dumps([stable,beta])
+            return json.dumps(stable)
+        with patch.object(main,"fetch",response):
+            self.assertEqual(self.plugin._dispatch("check",{})[0]["status"],"Current")
+            opts=dict(name="Demo",repo="o/r",channel="preview")
+            self.plugin._dispatch("plugin_preferences",opts)
+            scan=self.plugin._scan(True,False)
+            self.assertEqual(scan["alerts"][0]["tag"],"v1.10.0-rc.1")
+            self.assertTrue(scan["rows"][0]["preview"])
+            self.assertTrue(self.plugin._dispatch("release",dict(repo="o/r",expected="Demo"))["preview"])
+            self.assertEqual(self.plugin._release("o/r")["tag"],"v1.9.0")
+            info=self.plugin._prepare("o/r",5,"Demo")
+            self.assertTrue(info["preview"])
+            self.plugin._dispatch("plugin_preferences",dict(opts,channel="stable"))
+            with self.assertRaises(ValueError):
+                self.plugin._dispatch("install",info)
+
+    def test_plugin_channel_rejects_wrong_source(self):
+        self.init_link()
+        with self.assertRaises(ValueError):
+            self.plugin._set_source(dict(name="Demo",repo="other/plugin",channel="preview"))
+        self.assertEqual(main.status("1.2.0-rc.1","v1.2.0"),"Update available")
+        self.assertEqual(main.status("1.2.0-beta.1","1.1.9"),"Ahead")

@@ -48,7 +48,9 @@ def status(current, latest):
         return "Current"
     a, b = numeric(current), numeric(latest)
     if not a or not b:
-        return "Compare manually"
+        a, b = version_key(current), version_key(latest)
+        if not a or not b:
+            return "Compare manually"
     return "Update available" if a < b else "Ahead" if a > b else "Current"
 
 
@@ -117,7 +119,7 @@ def fetch(url, limit=4 * 1024**2):
     api = url.startswith(API + "/")
     if api and time.time() < _retry_at:
         raise limited()
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.8"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.2.0"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -190,13 +192,14 @@ def version_key(tag):
     return numeric(core), not suffix, parts
 
 
-def preview_release():
-    records = json.loads(fetch(f"{API}/repos/{OFFICIAL}/releases?per_page=100"))
+def preview_release(repo=OFFICIAL):
+    repo = repository(repo)
+    records = json.loads(fetch(f"{API}/repos/{repo}/releases?per_page=100"))
     candidates = [r for r in records if not r.get("draft") and version_key(r["tag_name"])]
     if not candidates:
-        raise MissingRelease("No published GitDeck releases found.")
+        raise MissingRelease("No published releases with supported versions found.")
     best = max(candidates, key=lambda r: (version_key(r["tag_name"]), not r.get("prerelease")))
-    result = release_files(OFFICIAL, best)
+    result = release_files(repo, best)
     result["preview"] = bool(best.get("prerelease") or "-" in best["tag_name"])
     return result
 
@@ -272,6 +275,18 @@ class Plugin:
         if self.preference.exists() and self.preference.read_bytes() == b"preview":
             self.channel = "preview"
         self.links = json.loads(self.state.read_text()) if self.state.exists() else {}
+        self.plugin_prefs_path = self.state.with_name("plugins.json")
+        self.plugin_prefs = {}
+        try:
+            stored = json.loads(self.plugin_prefs_path.read_text())
+            if isinstance(stored, dict):
+                self.plugin_prefs = {name: item for name, item in stored.items()
+                                     if isinstance(item, dict) and name in self.links
+                                     and item.get("repo") == self.links[name]
+                                     and item.get("channel") in ("stable", "preview")
+                                     and type(item.get("paused")) is bool}
+        except (OSError, ValueError):
+            pass
         self.settings_path = self.state.with_name("updates.json")
         self.settings = dict(hours=6, notify=True, last=0, scheduled=0, seen=[])
         try:
@@ -444,6 +459,29 @@ class Plugin:
             except (TypeError, KeyError, ValueError, OSError):
                 continue
 
+    def _source(self, name):
+        repo = self.links.get(name, "")
+        item = self.plugin_prefs.get(name, {})
+        if repo and item.get("repo") == repo:
+            return item
+        return dict(repo=repo, channel="stable", paused=False)
+
+    def _set_source(self, args):
+        name = args["name"]
+        current = self._source(name)
+        if not current["repo"] or current["repo"] != args.get("repo"):
+            raise ValueError("Source changed. Refresh the library.")
+        channel = args.get("channel", current["channel"])
+        paused = args.get("paused", current["paused"])
+        if channel not in ("stable", "preview") or type(paused) is not bool:
+            raise ValueError("Invalid plugin preferences.")
+        updated = dict(current, channel=channel, paused=paused)
+        choices = {**self.plugin_prefs, name: updated}
+        save(self.plugin_prefs_path, json.dumps(choices).encode())
+        self.plugin_prefs = choices
+        self.releases.pop((current["repo"], channel), None)
+        return updated
+
     def _inventory(self):
         rows = []
         for path in sorted(self.base.iterdir()):
@@ -458,17 +496,21 @@ class Plugin:
                 except (OSError, ValueError, AttributeError):
                     version = None
                 rows.append(dict(name=name, folder=path.name, version=str(version or "?"),
-                                 repo=self.links.get(name, "")))
+                                 **self._source(name)))
             except (OSError, KeyError, ValueError, TypeError):
                 continue
         return rows
 
-    def _release(self, repo, force=False):
+    def _release(self, repo, force=False, expected=""):
         repo = repository(repo)
-        when, value = self.releases.get(repo, (0, None))
+        source = self._source(expected)
+        if source["repo"] and source["repo"] != repo:
+            raise ValueError("Release does not match the linked repository.")
+        key = (repo, source["channel"])
+        when, value = self.releases.get(key, (0, None))
         if force or not value or time.monotonic() - when > 1800:
-            value = release(repo)
-            self.releases[repo] = (time.monotonic(), value)
+            value = preview_release(repo) if source["channel"] == "preview" else release(repo)
+            self.releases[key] = (time.monotonic(), value)
         return value
 
     def _target(self, info, expected):
@@ -484,7 +526,7 @@ class Plugin:
             raise ValueError("Target directory already exists.")
 
     def _prepare(self, repo, asset_id, expected):
-        rel = self._release(repo)
+        rel = self._release(repo, expected=expected)
         asset = next((a for a in rel["files"] if a["id"] == asset_id), None)
         if not asset or not 0 < asset["size"] <= LIMIT:
             raise ValueError("Release changed or ZIP exceeds 64 MiB.")
@@ -499,7 +541,7 @@ class Plugin:
         if row and row["repo"] and row["repo"].lower() != repo.lower():
             raise ValueError("Unlink the previous repository first.")
         self._stage(data, digest)
-        info.update(repo=repo, digest=digest, verified=bool(asset["digest"]), tag=rel["tag"],
+        info.update(repo=repo, preview=rel.get("preview", False), digest=digest, verified=bool(asset["digest"]), tag=rel["tag"],
                     current=row["version"] if row else "", file=asset["file"])
         self.staged[digest] = info
         return info
@@ -676,15 +718,19 @@ class Plugin:
             return self._inventory()
         if action == "search":
             return lookup(args["query"])
+        if action == "plugin_preferences":
+            return self._set_source(args)
         if action == "release":
-            return self._release(args["repo"], args.get("force", False))
+            return self._release(args["repo"], args.get("force", False), args.get("expected", ""))
         if action == "check":
             output = []
             for row in self._inventory():
-                if row["repo"]:
+                if row["paused"]:
+                    row["status"] = "Tracking paused"
+                elif row["repo"]:
                     try:
-                        rel = self._release(row["repo"], args.get("force", False))
-                        row.update(tag=rel["tag"], status=status(row["version"], rel["tag"])
+                        rel = self._release(row["repo"], args.get("force", False), row["name"])
+                        row.update(tag=rel["tag"], preview=rel.get("preview", False), status=status(row["version"], rel["tag"])
                                    if rel["files"] else "No packaged ZIP")
                     except Exception as err:
                         row.update(status=str(err), failed=True)
@@ -693,6 +739,9 @@ class Plugin:
         if action == "prepare":
             return self._prepare(repository(args["repo"]), args["id"], args.get("expected", ""))
         if action == "unlink":
+            if args["name"] in self.plugin_prefs:
+                self.plugin_prefs.pop(args["name"])
+                save(self.plugin_prefs_path, json.dumps(self.plugin_prefs).encode())
             self.links.pop(args["name"], None)
             save(self.state, json.dumps(self.links).encode())
             return True
@@ -708,6 +757,8 @@ class Plugin:
                 raise ValueError("Staged package has changed.")
             if row and row["repo"] and row["repo"].lower() != info["repo"].lower():
                 raise ValueError("Source changed. Review again.")
+            if info.get("preview") and self._source(info["name"])["channel"] != "preview":
+                raise ValueError("Prereleases are disabled. Review the release again.")
             if action == "install":
                 self._reserve(info["digest"], info)
             self.links[info["name"]] = info["repo"]

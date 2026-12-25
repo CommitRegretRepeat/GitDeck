@@ -23,6 +23,7 @@ export function openTerms() {
 }
 
 function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
+  const surface = useRef<HTMLDivElement>(null);
   const reader = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
   function progress() {
@@ -37,12 +38,29 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
   }
   useEffect(() => {
     const box = reader.current;
-    if (!box) return;
+    const page = surface.current;
+    if (!box || !page) return;
+
+    // Steam can transform and clip its modal, making it the containing
+    // block for fixed descendants. Use the browser top layer while keeping
+    // the reader in Decky's focus tree. Older clients use the in-flow grid.
+    if (typeof page.showPopover === "function") {
+      page.setAttribute("popover", "manual");
+      try {
+        page.showPopover();
+      } catch {
+        page.removeAttribute("popover");
+      }
+    }
+    progress();
     box.focus({ preventScroll: true });
     const observer = new ResizeObserver(progress);
     observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      page.removeAttribute("popover");
+    };
   }, []);
 
   function move(
@@ -62,6 +80,7 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
       onEscKeypress={closeModal}
     >
       <div
+        ref={surface}
         className="gitdeck-reader"
         role="dialog"
         aria-label="GitDeck Disclaimer & Terms"
@@ -69,9 +88,14 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
       >
         <style>{`
           .gitdeck-reader {
-            position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+            position: relative; display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+            box-sizing: border-box; width: min(88vw, 960px); max-width: 100%;
+            height: 76vh; flex: 0 0 auto; overflow: hidden; margin: 0; border: 0; padding: 0;
             background: #101c29; color: #e1eaf1; text-align: left; font-size: clamp(16px,2.25vh,22px);
             font-weight: 400; line-height: 1.55; letter-spacing: normal; text-transform: none;
+          }
+          .gitdeck-reader[popover] {
+            position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none;
           }
           .gitdeck-reader header,.gitdeck-reader footer {
             display:flex; align-items:center; justify-content:space-between; gap:12px;
@@ -83,8 +107,8 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
           .gitdeck-reader p { margin:0 0 .9em; }
           .gitdeck-reader article { width:88%; max-width:70ch; margin:auto; padding:1.4em 0 2em; overflow-wrap:anywhere; }
           .gitdeck-reader aside { background:#1d3647; border-left:4px solid #71ddff; padding:.7em 1em; }
-          .gitdeck-reader .document { height:100%; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; outline:none; scrollbar-width:none; }
-          .gitdeck-reader .document::-webkit-scrollbar { display:none; }
+          .gitdeck-reader .gitdeck-document { height:100%; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; outline:none; scrollbar-width:none; }
+          .gitdeck-reader .gitdeck-document::-webkit-scrollbar { display:none; }
           .gitdeck-reader .rail { position:absolute; top:4%; bottom:4%; right:2vw; width:6px; background:#314459; border-radius:6px; pointer-events:none; }
           .gitdeck-reader .rail div { position:absolute; width:100%; background:#77dff5; border-radius:6px; }
           .gitdeck-reader footer { font-size:.9em; color:#c1d6e4; padding-block:6px; }
@@ -98,7 +122,7 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
         <div style={{ position: "relative", minHeight: 0 }}>
           <Focusable
             ref={reader}
-            className="document"
+            className="gitdeck-document"
             role="region"
             aria-label="Disclaimer text"
             tabIndex={0}

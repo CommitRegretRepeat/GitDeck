@@ -25,18 +25,36 @@ function setup() {
   window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
     connect:_version=>({_version,callable:()=>()=>{}})
   };
-  function check() {
-    document.body.append(TermsReader({closeModal:()=>document.body.replaceChildren()}));
+  function check(fallback) {
+    // Model a Steam dialog that clips fixed children to its own small box.
+    const host=document.createElement("div");
+    host.style.cssText="position:absolute;left:15vw;top:40vh;width:70vw;height:16vh;transform:translateZ(0);overflow:hidden";
+    const modal=TermsReader({closeModal:()=>document.body.replaceChildren()});
+    if(fallback){
+      host.style.cssText="width:75vw;transform:translateZ(0);overflow:hidden";
+      modal.querySelector(".gitdeck-reader").showPopover=undefined;
+    }
+    host.append(modal);
+    document.body.append(host);
     effects.forEach(fn=>fn());
-    const box=document.querySelector(".document");
+    const box=document.querySelector(".gitdeck-document");
     const footer=document.querySelector("footer");
-    const visible=el=>el.getBoundingClientRect().bottom<=innerHeight+1;
+    const visible=el=>{
+      const rect=el.getBoundingClientRect();
+      const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+      return rect.top>=0 && rect.bottom<=innerHeight+1 && rect.height>0 && el.contains(hit);
+    };
+    const surface=document.querySelector(".gitdeck-reader");
+    if(!fallback && (surface.clientWidth<innerWidth-1 || surface.clientHeight<innerHeight-1)) return;
+    if(box.clientHeight<innerHeight*(fallback?0.35:0.55) || !visible(box) ||
+       !visible(document.querySelector("aside")) || !visible(document.querySelector("header"))) return;
     if(document.activeElement!==box || !visible(footer) || box.scrollHeight<=box.clientHeight) return;
     box.dispatchEvent(new CustomEvent("gamepaddirection",{detail:{button:10}}));
     if(box.scrollTop<=0) return;
     box.scrollTop=box.scrollHeight;
     box.dispatchEvent(new Event("scroll"));
     const bottom=el=>document.querySelector(el).getBoundingClientRect().bottom;
+    if(!visible(document.querySelector("article p:last-child"))) return;
     if(Math.abs(bottom(".rail div")-bottom(".rail"))>1 ||
        bottom("article p:last-child")>footer.getBoundingClientRect().top+1 || !visible(footer)) return;
     footer.querySelector("button").click();
@@ -49,11 +67,13 @@ try {
   const file=join(folder,"reader.html");
   const bundle=readFileSync("dist/index.js","utf8");
   const harness = `const check = (${setup.toString()})();`;
-  writeFileSync(file,`<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif"><script type="module">${harness}\n${bundle}\ncheck();</script>`);
+  writeFileSync(file,`<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif"><script type="module">${harness}\n${bundle}\ncheck(location.hash==="#fallback");</script>`);
   for(const size of ["1280,800","960,600","854,534"]){
-    const html=execFileSync("google-chrome",["--headless","--disable-gpu","--window-size="+size,
-      "--user-data-dir="+join(folder,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8"});
-    assert.ok(html.includes(">Reader layout passed</body>"),"Reader layout failed at "+size);
-    console.log("Reader layout passed at "+size);
+    for(const mode of ["screen","fallback"]){
+      const html=execFileSync("google-chrome",["--headless","--disable-gpu","--window-size="+size,
+        "--user-data-dir="+join(folder,"profile"),"--dump-dom",pathToFileURL(file).href+"#"+mode],{encoding:"utf8"});
+      assert.ok(html.includes(">Reader layout passed</body>"),"Reader layout failed in "+mode+" at "+size);
+      console.log("Reader layout passed in "+mode+" at "+size);
+    }
   }
 } finally {rmSync(folder,{recursive:true,force:true});}

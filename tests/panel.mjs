@@ -92,11 +92,11 @@ function buttons(){
   return render().filter(n=>n.type==="ButtonItem").map(n=>n.props.children);
 }
 function assertNoFooter(){
-  assert.ok(!render().some(n=>n.props.role==="link" && n.props.children==="Full disclaimer"));
+  assert.ok(!render().some(n=>n.props.children==="Full disclaimer"));
 }
 function assertFooter(){
   const nodes=render();
-  assert.equal(nodes.at(-1).props.role,"link");
+  assert.equal(nodes.at(-1).type,"ButtonItem");
   assert.equal(nodes.at(-1).props.children,"Full disclaimer");
   assert.ok(!JSON.stringify(nodes).includes("at your own risk"));
 }
@@ -122,7 +122,7 @@ assert.equal(notices[0].playSound,false);
 queued=[];
 render();
 await tick();
-assert.deepEqual(buttons(),["Discover","Library","Updates","Settings"]);
+assert.deepEqual(buttons(),["Discover","Library","Updates","Settings","Full disclaimer"]);
 assertFooter();
 await click("Full disclaimer");
 assertNoFooter();

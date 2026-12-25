@@ -620,6 +620,7 @@ function Panel() {
               count + " pending" + (partial ? " • Incomplete check" : ""),
             )}
             {button("Settings", () => go("Settings"))}
+            {button("Full disclaimer", () => setExpanded(true))}
           </>
         ) : page === "Library" ? (
           <>
@@ -901,25 +902,6 @@ function Panel() {
           </>
         ) : null}
       </PanelSection>
-      {page === "GitDeck" && !expanded && (
-        <PanelSectionRow>
-          <Focusable
-            role="link"
-            tabIndex={0}
-            onActivate={() => setExpanded(true)}
-            onClick={() => setExpanded(true)}
-            style={{
-              textAlign: "center",
-              textDecoration: "underline",
-              color: "#b6ccdc",
-              fontSize: 13,
-              padding: "14px 0",
-            }}
-          >
-            Full disclaimer
-          </Focusable>
-        </PanelSectionRow>
-      )}
     </Focusable>
   );
 }

@@ -205,7 +205,7 @@ const box={clientHeight:420,scrollHeight:1680,scrollTop:0};
 region.props.ref.current=box;
 const thumb=render().find(n=>n.props.className==="rail").props.children.props.ref;
 thumb.current={style:{}};
-const move=button=>region.props.onGamepadDirection({detail:{button},stopPropagation(){},preventDefault(){}});
+const move=button=>region.props.onButtonDown({detail:{button},stopPropagation(){},preventDefault(){}});
 move(directions.DIR_DOWN);
 assert.equal(box.scrollTop,84);
 region.props.onScroll();

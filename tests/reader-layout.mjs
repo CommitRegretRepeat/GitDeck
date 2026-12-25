@@ -36,7 +36,15 @@ function setup() {
     }
     host.append(modal);
     document.body.append(host);
-    effects.forEach(fn=>fn());
+    let input;
+    let detached = false;
+    if (!fallback) window.SteamClient={Input:{
+      RegisterForControllerInputMessages(fn){
+        input=fn;
+        return {unregister(){detached=true;input=undefined;}};
+      }
+    }};
+    const cleanup=effects.map(fn=>fn());
     const box=document.querySelector(".gitdeck-document");
     const footer=document.querySelector("footer");
     const visible=el=>{
@@ -49,8 +57,34 @@ function setup() {
     if(box.clientHeight<innerHeight*(fallback?0.35:0.55) || !visible(box) ||
        !visible(document.querySelector("aside")) || !visible(document.querySelector("header"))) return;
     if(document.activeElement!==box || !visible(footer) || box.scrollHeight<=box.clientHeight) return;
-    box.dispatchEvent(new CustomEvent("gamepaddirection",{detail:{button:10}}));
-    if(box.scrollTop<=0) return;
+    const virtual=button=>box.dispatchEvent(new CustomEvent("vgp_onbuttondown",
+      {detail:{button},bubbles:true,cancelable:true}));
+    if(fallback){
+      if(virtual(10) || box.scrollTop<=0) return;
+      if(virtual(9) || box.scrollTop!==0) return;
+    } else {
+      if(!input) return;
+      let pending;
+      let time=0;
+      Object.defineProperty(performance,"now",{value:()=>time});
+      window.setTimeout=(fn,delay)=>{ pending=()=>{time+=delay;fn();}; return 1; };
+      window.clearTimeout=()=>{pending=undefined;};
+      for(const [down,up] of [[6,4],[21,20]]){
+        input(0,down,true);
+        const position=box.scrollTop;
+        virtual(10);
+        if(position<=0 || box.scrollTop!==position) return;
+        pending();
+        if(box.scrollTop<=position) return;
+        input(0,down,false);
+        if(pending) return;
+        box.scrollTop=position;
+        input(0,up,true);
+        input(0,up,false);
+        if(box.scrollTop!==0) return;
+      }
+    }
+    if(!virtual(2)) return;
     box.scrollTop=box.scrollHeight;
     box.dispatchEvent(new Event("scroll"));
     const bottom=el=>document.querySelector(el).getBoundingClientRect().bottom;
@@ -58,6 +92,8 @@ function setup() {
     if(Math.abs(bottom(".rail div")-bottom(".rail"))>1 ||
        bottom("article p:last-child")>footer.getBoundingClientRect().top+1 || !visible(footer)) return;
     footer.querySelector("button").click();
+    cleanup.forEach(fn=>fn());
+    if(!fallback && !detached) return;
     if(!document.querySelector(".gitdeck-reader")) document.body.textContent="Reader layout passed";
   }
   return check;

@@ -22,10 +22,27 @@ export function openTerms() {
   });
 }
 
+// SteamClient.Input uses ControllerInputGamepadButton codes, distinct from
+// the virtual GamepadButton values delivered by Decky's focus navigation.
+const physicalDirections = new Map<number, number>([
+  [4, -1], [6, 1], // D-pad up/down
+  [20, -1], [21, 1], // Left stick up/down
+]);
+
 function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
   const surface = useRef<HTMLDivElement>(null);
   const reader = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
+  const lastStep = useRef({ direction: 0, time: -Infinity });
+  function step(direction: number) {
+    const box = reader.current;
+    if (!box) return;
+    const now = performance.now();
+    // The same press can arrive through Steam and Decky in either order.
+    if (lastStep.current.direction === direction && now - lastStep.current.time < 55) return;
+    lastStep.current = { direction, time: now };
+    box.scrollTop += direction * Math.min(84, box.clientHeight / 3);
+  }
   function progress() {
     const box = reader.current;
     const indicator = thumb.current;
@@ -54,10 +71,61 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
     }
     progress();
     box.focus({ preventScroll: true });
+    const doc = page.ownerDocument;
+    const win = doc.defaultView ?? window;
+    let held: { index: number; button: number } | undefined;
+    let repeat: number | undefined;
+    function stop() {
+      win.clearTimeout(repeat);
+      held = undefined;
+    }
+    const reading = () => {
+      return page.isConnected && !doc.hidden &&
+        (page.contains(doc.activeElement) || doc.activeElement === doc.body);
+    };
+    const virtual = (event: Event) => {
+      if (!reading() && !page.contains(event.target as Node)) return;
+      const key = (event as CustomEvent).detail?.button;
+      if (key === GamepadButton.DIR_UP) move(event, -1);
+      if (key === GamepadButton.DIR_DOWN) move(event, 1);
+    };
+    doc.addEventListener("vgp_onbuttondown", virtual, true);
+    win.addEventListener("blur", stop);
+    doc.addEventListener("visibilitychange", stop);
+    let subscription: { unregister(): void } | undefined;
+    try {
+      const input = win.SteamClient?.Input ?? window.SteamClient?.Input;
+      subscription = input?.RegisterForControllerInputMessages?.((index, button, pressed) => {
+        const direction = physicalDirections.get(button);
+        if (!direction) return;
+        const same = held?.index === index && held.button === button;
+        if (!pressed) {
+          if (same) stop();
+          return;
+        }
+        if (same || !reading()) return;
+        stop();
+        held = { index, button };
+        step(direction);
+        const advance = () => {
+          if (!held || !reading()) return stop();
+          step(direction);
+          repeat = win.setTimeout(advance, 100);
+        };
+        repeat = win.setTimeout(advance, 330);
+      });
+    } catch {
+      // Steam builds without this interface still send virtual input.
+    }
     const observer = new ResizeObserver(progress);
     observer.observe(box);
     if (box.firstElementChild) observer.observe(box.firstElementChild);
     return () => {
+      stop();
+      doc.removeEventListener("vgp_onbuttondown", virtual, true);
+      win.removeEventListener("blur", stop);
+      doc.removeEventListener("visibilitychange", stop);
+      subscription?.unregister();
       observer.disconnect();
       page.removeAttribute("popover");
     };
@@ -69,8 +137,7 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
   ) {
     event.preventDefault();
     event.stopPropagation();
-    const box = reader.current;
-    if (box) box.scrollTop += direction * Math.min(84, box.clientHeight / 3);
+    step(direction);
   }
   return (
     <ModalRoot
@@ -129,7 +196,7 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
             preferredFocus
             noFocusRing
             onScroll={progress}
-            onGamepadDirection={(event) => {
+            onButtonDown={(event) => {
               const button = event.detail.button;
               if (button === GamepadButton.DIR_UP) move(event, -1);
               if (button === GamepadButton.DIR_DOWN) move(event, 1);

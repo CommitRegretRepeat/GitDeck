@@ -1,0 +1,10 @@
+{
+  "name": "GitDeck",
+  "author": "GitDeck contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["github", "utilities"],
+    "description": "Find Decky releases on GitHub and track installed versions."
+  }
+}

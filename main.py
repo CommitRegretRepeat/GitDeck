@@ -1,0 +1,276 @@
+"""GitDeck: read-only inventory, GitHub release resolution and local staging."""
+import asyncio
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+import decky
+
+LIMIT = 64 * 1024**2
+API = "https://api.github.com"
+REPO = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_.-]{1,100}")
+
+
+def repository(value):
+    repo = value.strip().removeprefix("https://github.com/").rstrip("/").removesuffix(".git")
+    if not REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
+        raise ValueError("Use owner/repository or a GitHub repository URL.")
+    return repo
+
+
+def numeric(value):
+    match = re.fullmatch(r"[vV]?(\d{1,9}(?:\.\d{1,9}){0,3})", value)
+    if match:
+        parts = tuple(map(int, match[1].split(".")))
+        return parts + (0,) * (4 - len(parts))
+
+
+def status(current, latest):
+    if current == latest:
+        return "Current"
+    a, b = numeric(current), numeric(latest)
+    if not a or not b:
+        return "Compare manually"
+    return "Update available" if a < b else "Ahead" if a > b else "Current"
+
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        url = urllib.parse.urlsplit(newurl)
+        if url.scheme != "https" or url.netloc not in {
+            "github.com", "api.github.com", "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com", "github-releases.githubusercontent.com"
+        }:
+            raise ValueError("Unexpected GitHub redirect.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, limit=4 * 1024**2):
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.0"})
+    try:
+        with urllib.request.build_opener(Redirects()).open(req, timeout=20) as res:
+            data = res.read(limit + 1)
+    except urllib.error.HTTPError as err:
+        if err.code in (403, 429):
+            raise ValueError("GitHub refused the request. Check rate limits and retry later.")
+        if err.code == 404:
+            raise ValueError("Repository or stable release unavailable.")
+        raise ValueError(f"GitHub returned HTTP {err.code}.")
+    if len(data) > limit:
+        raise ValueError("Download exceeds the size limit.")
+    return data
+
+
+def lookup(query):
+    query = query.strip()
+    if "/" in query:
+        return [repository(query)]
+    if not 2 <= len(query) <= 80:
+        raise ValueError("Enter 2 to 80 characters.")
+    params = urllib.parse.urlencode({"q": query + " decky in:name,description,readme", "per_page": 10})
+    data = json.loads(fetch(API + "/search/repositories?" + params))
+    return [repository(item["full_name"]) for item in data["items"]]
+
+
+def release(repo):
+    repo = repository(repo)
+    data = json.loads(fetch(f"{API}/repos/{repo}/releases/latest"))
+    files = []
+    for item in data["assets"]:
+        if item["name"].lower().endswith(".zip") and item["state"] == "uploaded":
+            files.append(dict(id=item["id"], file=item["name"], size=item["size"],
+                              url=item["browser_download_url"], digest=item.get("digest")))
+    return dict(repo=repo, tag=data["tag_name"], files=files)
+
+
+def valid_name(name):
+    return isinstance(name, str) and re.fullmatch(r"[\w][\w .()+-]{0,99}", name) and name == name.strip()
+
+
+def inspect_zip(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if not 0 < len(entries) <= 4096 or sum(i.file_size for i in entries) > 256 * 1024**2:
+            raise ValueError("Archive exceeds unpacking limits.")
+        seen = set()
+        roots = set()
+        for entry in entries:
+            path = entry.filename.removesuffix("/")
+            parts = path.split("/")
+            kind = stat.S_IFMT(entry.external_attr >> 16)
+            if (any(p in ("", ".", "..") for p in parts) or "\\" in path
+                    or entry.orig_filename != entry.filename or path.casefold() in seen
+                    or kind not in (0, stat.S_IFREG, stat.S_IFDIR) or entry.flag_bits & 1):
+                raise ValueError("Unsafe, duplicate or encrypted ZIP entry.")
+            roots.add(parts[0])
+            seen.add(path.casefold())
+        if len(roots) != 1 or not valid_name(folder := roots.pop()):
+            raise ValueError("Expected one Decky plugin directory.")
+        def read(file):
+            key = folder + "/" + file
+            if key not in archive.namelist() or archive.getinfo(key).file_size > 1024**2:
+                raise ValueError("Missing or oversized " + file)
+            return json.loads(archive.read(key))
+        manifest, package = read("plugin.json"), read("package.json")
+        name, version = manifest.get("name"), package.get("version")
+        if not valid_name(name) or not isinstance(version, str) or not version or len(version) > 80:
+            raise ValueError("Invalid plugin name or version.")
+        if name.casefold() == "gitdeck" or folder.casefold() == "gitdeck":
+            raise ValueError("GitDeck cannot replace itself.")
+        if not isinstance(manifest.get("flags"), list) or not isinstance(manifest.get("author"), str):
+            raise ValueError("Invalid Decky manifest.")
+        if package.get("remote_binary"):
+            raise ValueError("Packages requesting additional remote binaries are unsupported.")
+        if folder + "/dist/index.js" not in archive.namelist() or not archive.getinfo(folder + "/dist/index.js").file_size:
+            raise ValueError("Missing built frontend. Select a packaged release.")
+        if archive.testzip():
+            raise ValueError("Corrupt ZIP.")
+        return dict(name=name, version=version, folder=folder, root=bool({"_root","root"}.intersection(manifest["flags"])))
+
+
+def save(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+    os.replace(f.name, path)
+
+
+class Plugin:
+    async def _main(self):
+        self.base = Path(decky.DECKY_PLUGIN_DIR).parent
+        self.state = Path(decky.DECKY_PLUGIN_SETTINGS_DIR) / "sources.json"
+        self.cache = Path(decky.DECKY_PLUGIN_RUNTIME_DIR)
+        self.lock = asyncio.Lock()
+        self.releases = {}
+        self.staged = {}
+        self.links = json.loads(self.state.read_text()) if self.state.exists() else {}
+        self._clean()
+
+    def _clean(self):
+        for path in self.cache.glob("gitdeck-*.zip"):
+            if path.lstat().st_mtime < time.time() - 86400:
+                path.unlink()
+
+    def _inventory(self):
+        rows = []
+        for path in sorted(self.base.iterdir()):
+            try:
+                if path.is_symlink() or not path.is_dir():
+                    continue
+                name = json.loads((path / "plugin.json").read_text())["name"]
+                if not valid_name(name) or name.casefold() == "gitdeck":
+                    continue
+                try:
+                    version = json.loads((path / "package.json").read_text()).get("version")
+                except (OSError, ValueError, AttributeError):
+                    version = None
+                rows.append(dict(name=name, folder=path.name, version=str(version or "?"),
+                                 repo=self.links.get(name, "")))
+            except (OSError, KeyError, ValueError, TypeError):
+                continue
+        return rows
+
+    def _release(self, repo, force=False):
+        repo = repository(repo)
+        when, value = self.releases.get(repo, (0, None))
+        if force or not value or time.monotonic() - when > 1800:
+            value = release(repo)
+            self.releases[repo] = (time.monotonic(), value)
+        return value
+
+    def _target(self, info, expected):
+        target = self.base / info["folder"]
+        rows = [r for r in self._inventory() if r["name"].casefold() == info["name"].casefold()]
+        if expected and (info["name"] != expected or not rows):
+            raise ValueError("Package does not match the selected installed plugin.")
+        if rows:
+            if len(rows) != 1 or rows[0]["name"] != info["name"] or rows[0]["folder"] != info["folder"]:
+                raise ValueError("Plugin name or directory conflict.")
+            return rows[0]
+        if target.exists() or target.is_symlink():
+            raise ValueError("Target directory already exists.")
+
+    def _prepare(self, repo, asset_id, expected):
+        rel = self._release(repo)
+        asset = next((a for a in rel["files"] if a["id"] == asset_id), None)
+        if not asset or not 0 < asset["size"] <= LIMIT:
+            raise ValueError("Release changed or ZIP exceeds 64 MiB.")
+        if not asset["url"].lower().startswith(f"https://github.com/{repo}/releases/download/".lower()):
+            raise ValueError("Asset repository mismatch.")
+        data = fetch(asset["url"], LIMIT)
+        digest = hashlib.sha256(data).hexdigest()
+        if len(data) != asset["size"] or (asset["digest"] and asset["digest"] != "sha256:" + digest):
+            raise ValueError("Release size or SHA-256 mismatch.")
+        info = inspect_zip(data)
+        row = self._target(info, expected)
+        if row and row["repo"] and row["repo"].lower() != repo.lower():
+            raise ValueError("Unlink the previous repository first.")
+        self._clean()
+        path = self.cache / ("gitdeck-" + digest + ".zip")
+        if sum(p.stat().st_size for p in self.cache.glob("gitdeck-*.zip") if p != path) + len(data) > 256 * 1024**2:
+            raise ValueError("Staging area full. Packages expire after 24 hours.")
+        save(path, data)
+        info.update(repo=repo, digest=digest, verified=bool(asset["digest"]), tag=rel["tag"],
+                    current=row["version"] if row else "", file=asset["file"])
+        self.staged[digest] = info
+        return info
+
+    def _dispatch(self, action, args):
+        if action == "inventory":
+            return self._inventory()
+        if action == "search":
+            return lookup(args["query"])
+        if action == "release":
+            return self._release(args["repo"], args.get("force", False))
+        if action == "check":
+            output = []
+            for row in self._inventory():
+                if row["repo"]:
+                    try:
+                        rel = self._release(row["repo"], args.get("force", False))
+                        row.update(tag=rel["tag"], status=status(row["version"], rel["tag"])
+                                   if rel["files"] else "No packaged ZIP")
+                    except Exception as err:
+                        row["status"] = str(err)
+                output.append(row)
+            return output
+        if action == "prepare":
+            return self._prepare(repository(args["repo"]), args["id"], args.get("expected", ""))
+        if action == "unlink":
+            self.links.pop(args["name"], None)
+            save(self.state, json.dumps(self.links).encode())
+            return True
+        if action in ("link", "install"):
+            info = self.staged[args["digest"]]
+            row = self._target(info, info["name"] if info["current"] else "")
+            if (row["version"] if row else "") != info["current"]:
+                raise ValueError("Installed version changed. Review the release again.")
+            if not row and action == "link":
+                raise ValueError("Plugin is not installed.")
+            path = self.cache / ("gitdeck-" + info["digest"] + ".zip")
+            if hashlib.sha256(path.read_bytes()).hexdigest() != info["digest"]:
+                raise ValueError("Staged package has changed.")
+            if row and row["repo"] and row["repo"].lower() != info["repo"].lower():
+                raise ValueError("Source changed. Review again.")
+            self.links[info["name"]] = info["repo"]
+            save(self.state, json.dumps(self.links).encode())
+            kind = {"Current": 1, "Ahead": 3, "Update available": 2}.get(
+                status(info["current"], info["version"]), 4) if row else 0
+            return ["file://" + str(path), info["name"], info["version"], info["digest"], kind]
+        raise ValueError("Unknown operation.")
+
+    async def request(self, action, args):
+        async with self.lock:
+            try:
+                return {"value": await asyncio.to_thread(self._dispatch, action, args)}
+            except Exception as err:
+                return {"error": str(err) or "Operation failed."}

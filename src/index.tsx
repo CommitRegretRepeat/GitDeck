@@ -1,0 +1,351 @@
+import { callable, definePlugin } from "@decky/api";
+import {
+  ButtonItem,
+  PanelSection,
+  PanelSectionRow,
+  TextField,
+} from "@decky/ui";
+import { useEffect, useState } from "react";
+
+type Row = {
+  name: string;
+  version: string;
+  repo: string;
+  status?: string;
+  tag?: string;
+};
+type Asset = { id: number; file: string; size: number };
+type Release = { repo: string; tag: string; files: Asset[] };
+type Preview = Row & {
+  current: string;
+  digest: string;
+  root: boolean;
+  verified: boolean;
+  file: string;
+};
+type Args = Record<string, unknown>;
+const request = callable<[string, Args], { value: unknown; error?: string }>(
+  "request",
+);
+async function rpc<T>(action: string, args: Args = {}): Promise<T> {
+  const result = await request(action, args);
+  if (result.error) throw Error(result.error);
+  return result.value as T;
+}
+
+// Private Loader interface. All changes go through Loader, never direct file edits.
+function native(action: "install" | "uninstall") {
+  const backend = (
+    window as unknown as {
+      DeckyBackend?: {
+        callable: (name: string) => (...args: unknown[]) => Promise<void>;
+      };
+    }
+  ).DeckyBackend;
+  if (!backend?.callable)
+    throw Error("This Decky build lacks the required installer interface.");
+  return backend.callable("utilities/" + action + "_plugin");
+}
+
+function Panel() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<string[]>([]);
+  const [release, setRelease] = useState<Release>();
+  const [preview, setPreview] = useState<Preview>();
+  const [target, setTarget] = useState("");
+  const [remove, setRemove] = useState<Row>();
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  const [showAll, setShowAll] = useState(false);
+
+  async function run(label: string, work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(label);
+    setMessage("");
+    try {
+      await work();
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  function home() {
+    setTarget("");
+    setRelease(undefined);
+    setPreview(undefined);
+    setResults([]);
+    setRemove(undefined);
+    setMessage("");
+    setQuery("");
+  }
+  async function refresh(force = false) {
+    setRows(await rpc<Row[]>("inventory"));
+    setRows(await rpc<Row[]>("check", { force }));
+  }
+  useEffect(() => {
+    void run("Checking installed versions…", () => refresh());
+  }, []);
+  async function prepare(rel: Release, asset: Asset, expected: string) {
+    setPreview(
+      await rpc<Preview>("prepare", { repo: rel.repo, id: asset.id, expected }),
+    );
+  }
+  async function choose(repo: string, expected: string) {
+    const rel = await rpc<Release>("release", { repo });
+    setRelease(rel);
+    setTarget(expected);
+    if (rel.files.length === 1) await prepare(rel, rel.files[0], expected);
+  }
+  const button = (label: string, click: () => void, description?: string) => (
+    <PanelSectionRow key={label}>
+      <ButtonItem
+        layout="below"
+        disabled={!!busy}
+        description={description}
+        onClick={click}
+      >
+        {label}
+      </ButtonItem>
+    </PanelSectionRow>
+  );
+  const note = (s: string) => (
+    <PanelSectionRow>
+      <div
+        style={{
+          fontSize: 14,
+          lineHeight: 1.45,
+          overflowWrap: "anywhere",
+          padding: "5px 0",
+          whiteSpace: "pre-line",
+        }}
+      >
+        {s}
+      </div>
+    </PanelSectionRow>
+  );
+  const linked = rows.filter((r) => r.repo);
+  const updates = linked.filter((r) => r.status === "Update available");
+  const detail = preview || release || remove || target || results.length > 0;
+  return (
+    <>
+      <PanelSection
+        title={
+          preview
+            ? "Review package"
+            : remove
+              ? "Confirm removal"
+              : release
+                ? "Release files"
+                : "GitHub releases"
+        }
+      >
+        {detail && button("Back to GitDeck", home)}
+        {(busy || message) && note(busy || message)}
+        {preview ? (
+          <>
+            {note(
+              preview.name +
+                "\n" +
+                preview.repo +
+                " • " +
+                preview.tag +
+                "\n" +
+                preview.file,
+            )}
+            {note(
+              (preview.current ? preview.current + " → " : "Version ") +
+                preview.version +
+                "\n" +
+                (preview.verified
+                  ? "GitHub SHA-256 matched"
+                  : "No upstream checksum") +
+                (preview.root ? "\nRequests root access" : ""),
+            )}
+            {note(
+              "Only install code you trust. Updates can run uninstall hooks and change data. GitDeck saves the source before Decky asks for confirmation.",
+            )}
+            {preview.current &&
+              !linked.some((r) => r.name === preview.name) &&
+              button("Track without installing", () =>
+                run("Saving source…", async () => {
+                  await rpc("link", { digest: preview.digest });
+                  home();
+                  await refresh();
+                }),
+              )}
+            {button(
+              preview.current
+                ? "Review replacement in Decky"
+                : "Install with Decky",
+              () =>
+                run("Opening Decky…", async () => {
+                  const install = native("install");
+                  const args = await rpc<unknown[]>("install", {
+                    digest: preview.digest,
+                  });
+                  await install(...args);
+                  home();
+                  setMessage(
+                    "After Decky finishes, check versions below to verify installation.",
+                  );
+                }),
+            )}
+          </>
+        ) : remove ? (
+          <>
+            {note(
+              "Remove " +
+                remove.name +
+                " " +
+                remove.version +
+                "? Decky will run its uninstall procedure. Plugin data may be lost.",
+            )}
+            {button("Cancel", home)}
+            {button("Confirm uninstall", () =>
+              run("Removing plugin…", async () => {
+                await native("uninstall")(remove.name);
+                const inventory = await rpc<Row[]>("inventory");
+                if (inventory.some((r) => r.name === remove.name))
+                  throw Error("Plugin is still installed.");
+                await rpc("unlink", { name: remove.name });
+                home();
+                await refresh();
+              }),
+            )}
+          </>
+        ) : release ? (
+          <>
+            {note(release.repo + " • " + release.tag)}
+            {!release.files.length &&
+              note(
+                "This stable release has no packaged ZIP. Source archives are unsupported.",
+              )}
+            {release.files.map((a) =>
+              button(
+                a.file,
+                () => run("Checking ZIP…", () => prepare(release, a, target)),
+                (a.size / 1048576).toFixed(1) + " MiB",
+              ),
+            )}
+          </>
+        ) : (
+          <>
+            {target && note("Match the installed copy of " + target)}
+            <PanelSectionRow>
+              <TextField
+                value={query}
+                disabled={!!busy}
+                placeholder="Name or owner/repo"
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </PanelSectionRow>
+            {button("Search GitHub", () =>
+              run("Searching…", async () => {
+                setResults([]);
+                const repos = await rpc<string[]>("search", { query });
+                if (!repos.length) setMessage("No results. Try owner/repo.");
+                setResults(repos);
+              }),
+            )}
+            {results.length > 0 &&
+              note(
+                "Unreviewed repositories. Select one to inspect its latest stable release.",
+              )}
+            {results.map((repo) =>
+              button(repo, () =>
+                run("Finding and checking release…", () =>
+                  choose(repo, target),
+                ),
+              ),
+            )}
+          </>
+        )}
+      </PanelSection>
+      {!detail && (
+        <>
+          <PanelSection
+            title={
+              "Tracked • " + linked.length + "   Updates • " + updates.length
+            }
+          >
+            {button("Check for updates", () =>
+              run("Refreshing…", () => refresh(true)),
+            )}
+            {!linked.length &&
+              note(
+                "Search above to install a plugin or link an existing one below.",
+              )}
+          </PanelSection>
+          {linked.map((row) => (
+            <PanelSection key={row.name} title={row.name}>
+              {note(
+                row.repo +
+                  "\nInstalled " +
+                  row.version +
+                  (row.tag ? " • Latest " + row.tag : "") +
+                  "\n" +
+                  (row.status || "Checking…"),
+              )}
+              {button(
+                row.status === "Update available"
+                  ? "Review update"
+                  : "View release",
+                () =>
+                  run("Checking release…", () => choose(row.repo, row.name)),
+              )}
+              {button("Stop tracking", () =>
+                run("Forgetting source…", async () => {
+                  await rpc("unlink", { name: row.name });
+                  await refresh();
+                }),
+              )}
+              {button("Uninstall…", () => setRemove(row))}
+            </PanelSection>
+          ))}
+          <PanelSection title="Already installed">
+            {button(showAll ? "Hide plugins" : "Link installed plugin", () =>
+              setShowAll(!showAll),
+            )}
+            {showAll &&
+              rows
+                .filter((r) => !r.repo)
+                .map((r) =>
+                  button(
+                    r.name,
+                    () => {
+                      setTarget(r.name);
+                      setQuery(r.name);
+                      setMessage("");
+                    },
+                    "Installed " + r.version,
+                  ),
+                )}
+          </PanelSection>
+        </>
+      )}
+    </>
+  );
+}
+
+export default definePlugin(() => ({
+  name: "GitDeck",
+  titleView: <span>GitDeck</span>,
+  icon: (
+    <svg
+      width="1em"
+      height="1em"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+    >
+      <circle cx="6" cy="5" r="3" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="19" r="3" />
+      <path d="M6 8v8m12-7c0 6-12 2-12 7" />
+    </svg>
+  ),
+  content: <Panel />,
+}));

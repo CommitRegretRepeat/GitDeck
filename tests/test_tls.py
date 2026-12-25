@@ -45,3 +45,18 @@ class TransportTests(unittest.TestCase):
                 main.fetch(main.API)
             build.return_value.open.assert_called_once()
             self.assertIsInstance(build.call_args.args[1], main.urllib.request.HTTPSHandler)
+
+    def test_rate_limit_reset_and_retry_after(self):
+        self.assertEqual(main.cooldown({"Retry-After":"120"},1000),1121)
+        self.assertEqual(main.cooldown({"X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1300"},1000),1301)
+        self.assertEqual(main.cooldown({"Retry-After":"Thu, 01 Jan 1970 00:20:00 GMT"},1000),1201)
+
+    def test_429_blocks_subsequent_api_calls(self):
+        error = urllib.error.HTTPError(main.API,429,"Slow down",{"Retry-After":"120"},None)
+        with patch.object(main, "_retry_at", 0), patch.object(main, "_backoff", 60), \
+                patch.object(main.urllib.request, "build_opener") as build:
+            build.return_value.open.side_effect = error
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError,"rate limit"):
+                    main.fetch(main.API+"/search/repositories")
+            build.return_value.open.assert_called_once()

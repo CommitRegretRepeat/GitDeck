@@ -1,5 +1,6 @@
 """GitDeck: read-only inventory, GitHub release resolution and local staging."""
 import asyncio
+from email.utils import parsedate_to_datetime
 import hashlib
 import io
 import json
@@ -85,15 +86,56 @@ def github_context():
     return context
 
 
+# Plugin requests are serialised by Plugin.lock. Apply the same cooldown to
+# manual refreshes, repository searches and scheduled checks.
+_retry_at = 0
+_backoff = 60
+
+
+def cooldown(headers, now):
+    retry = headers.get("Retry-After", "")
+    try:
+        seconds = int(retry)
+    except ValueError:
+        try:
+            seconds = int(parsedate_to_datetime(retry).timestamp()) - now
+        except (ValueError, TypeError, OverflowError):
+            seconds = 0
+    reset = headers.get("X-RateLimit-Reset", "")
+    if headers.get("X-RateLimit-Remaining") == "0" and reset.isdigit():
+        seconds = max(seconds, int(reset) - now)
+    return now + (seconds if seconds > 0 else _backoff) + 1
+
+
+def limited():
+    remaining = max(1, int((_retry_at - time.time() + 59) // 60))
+    return ValueError(f"GitHub rate limit reached. Retry in about {remaining} min.")
+
+
 def fetch(url, limit=4 * 1024**2):
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.6"})
+    global _retry_at, _backoff
+    api = url.startswith(API + "/")
+    if api and time.time() < _retry_at:
+        raise limited()
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.7"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
             data = res.read(limit + 1)
+            if api:
+                _backoff = 60
+                if res.headers.get("X-RateLimit-Remaining") == "0":
+                    _retry_at = cooldown(res.headers, int(time.time()))
     except urllib.error.HTTPError as err:
-        if err.code in (403, 429):
-            raise ValueError("GitHub refused the request. Check rate limits and retry later.")
+        headers = err.headers or {}
+        if api and (err.code == 429 or (err.code == 403 and (
+                headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")
+                or b"rate limit" in err.read(4096).lower()))):
+            _retry_at = cooldown(headers, int(time.time()))
+            _backoff = min(3600, _backoff * 2)
+            raise limited() from err
+        if err.code == 403:
+            raise ValueError("GitHub denied access to this resource.") from err
         if err.code == 404:
             raise MissingRelease("Repository or stable release unavailable.")
         raise ValueError(f"GitHub returned HTTP {err.code}.")
@@ -230,6 +272,18 @@ class Plugin:
         if self.preference.exists() and self.preference.read_bytes() == b"preview":
             self.channel = "preview"
         self.links = json.loads(self.state.read_text()) if self.state.exists() else {}
+        self.settings_path = self.state.with_name("updates.json")
+        self.settings = dict(hours=6, notify=True, last=0, scheduled=0, seen=[])
+        try:
+            stored = json.loads(self.settings_path.read_text())
+            if (stored.get("hours") in (0, 1, 6, 12, 24) and type(stored.get("notify")) is bool
+                    and isinstance(stored.get("seen"), list)
+                    and all(isinstance(k, str) for k in stored["seen"])
+                    and all(type(stored.get(k)) is int for k in ("last", "scheduled"))):
+                self.settings.update({k: stored[k] for k in self.settings})
+        except (OSError, ValueError, AttributeError):
+            pass
+        self.pending = set()
         self._clean()
 
     def _clean(self):
@@ -368,7 +422,67 @@ class Plugin:
         # Loader reads the staged ZIP before it unloads this plugin.
         return ["file://" + str(path), "GitDeck", version, digest, 2]
 
+    def _preferences(self, **changes):
+        if changes:
+            prefs = {**self.settings, **changes}
+            save(self.settings_path, json.dumps(prefs).encode())
+            self.settings = prefs
+        return dict(hours=self.settings["hours"], notify=self.settings["notify"],
+                    last=self.settings["last"], retry=_retry_at)
+
+    def _scan(self, scheduled, force):
+        now = int(time.time())
+        prefs = self.settings
+        if scheduled:
+            elapsed = now - prefs["scheduled"]
+            if (not prefs["hours"] or now < _retry_at or
+                    0 <= elapsed < prefs["hours"] * 3600):
+                return None
+            force = True
+        before = self.self_result
+        rows = self._dispatch("check", {"force": force})
+        complete = not any(row.get("failed") for row in rows)
+        try:
+            own = self._self_check(force)
+        except Exception as err:
+            own = {"status": "Update check failed. " + str(err)}
+            complete = False
+        changes = {}
+        if complete and self.self_result is not before:
+            changes["last"] = int(time.time())
+        alerts = []
+        if scheduled:
+            # A failed run waits for the next interval instead of retrying every minute.
+            changes["scheduled"] = int(time.time())
+            if prefs["notify"]:
+                candidates = [r for r in rows if r.get("status") == "Update available"]
+                if own.get("asset"):
+                    candidates.append(dict(name="GitDeck", repo=OFFICIAL, tag=own["tag"]))
+                for item in candidates:
+                    key = json.dumps([item["repo"].lower(), item["name"], item["tag"]])
+                    if key not in prefs["seen"]:
+                        alerts.append(dict(key=key, name=item["name"], tag=item["tag"]))
+            self.pending = {a["key"] for a in alerts}
+        return dict(rows=rows, own=own, channel=self.channel, alerts=alerts,
+                    complete=complete, settings=self._preferences(**changes))
+
     def _dispatch(self, action, args):
+        if action == "preferences":
+            if not args:
+                return self._preferences()
+            hours = args.get("hours", self.settings["hours"])
+            notify = args.get("notify", self.settings["notify"])
+            if type(hours) is not int or hours not in (0, 1, 6, 12, 24) or type(notify) is not bool:
+                raise ValueError("Invalid update settings.")
+            return self._preferences(hours=hours, notify=notify)
+        if action == "scan":
+            return self._scan(args.get("scheduled", False), args.get("force", False))
+        if action == "ack":
+            keys = [k for k in args["keys"] if k in self.pending]
+            if keys:
+                self._preferences(seen=(self.settings["seen"] + keys)[-512:])
+                self.pending.difference_update(keys)
+            return True
         if action == "self_channel":
             if "channel" in args:
                 choice = args["channel"]
@@ -397,7 +511,7 @@ class Plugin:
                         row.update(tag=rel["tag"], status=status(row["version"], rel["tag"])
                                    if rel["files"] else "No packaged ZIP")
                     except Exception as err:
-                        row["status"] = str(err)
+                        row.update(status=str(err), failed=True)
                 output.append(row)
             return output
         if action == "prepare":

@@ -1,4 +1,4 @@
-import { callable, definePlugin } from "@decky/api";
+import { callable, definePlugin, toaster } from "@decky/api";
 import {
   ButtonItem,
   PanelSection,
@@ -51,6 +51,53 @@ async function rpc<T>(action: string, args: Args = {}): Promise<T> {
   return result.value as T;
 }
 
+type Preferences = { hours: number; notify: boolean; last: number; retry: number };
+type Scan = {
+  rows: Row[];
+  own: SelfUpdate;
+  channel: Channel;
+  complete: boolean;
+  settings: Preferences;
+  alerts: { key: string; name: string; tag: string }[];
+};
+const subscribers = new Set<(scan: Scan) => void>();
+
+// The plugin stays mounted when the Quick Access panel closes. The backend
+// checks its saved schedule before making any network request.
+function startScheduler() {
+  let stopped = false;
+  let running = false;
+  async function tick() {
+    if (running || stopped) return;
+    running = true;
+    try {
+      const scan = await rpc<Scan | null>("scan", { scheduled: true });
+      if (stopped || !scan) return;
+      subscribers.forEach(listener => listener(scan));
+      const alerts = scan.alerts;
+      if (!alerts.length) return;
+      toaster.toast({
+        title: alerts.length === 1 ? "GitDeck • Update available" : "GitDeck • " + alerts.length + " new updates",
+        body: alerts.slice(0, 2).map(a => a.name + " " + a.tag).join(", ") +
+          (alerts.length > 2 ? " and " + (alerts.length - 2) + " more" : ""),
+        playSound: false,
+        showToast: true,
+      });
+      await rpc("ack", { keys: alerts.map(a => a.key) });
+    } catch (error) {
+      console.warn("GitDeck background check failed", error);
+    } finally {
+      running = false;
+    }
+  }
+  const timer = window.setInterval(tick, 60_000);
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
+    subscribers.clear();
+  };
+}
+
 // Private Loader interface. All changes go through Loader, never direct file edits.
 function native(action: "install" | "uninstall") {
   const backend = (
@@ -66,6 +113,9 @@ function native(action: "install" | "uninstall") {
 }
 
 function Panel() {
+  const [prefs, setPrefs] = useState<Preferences>();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [partial, setPartial] = useState(false);
   const [channel, setChannel] = useState<Channel>("stable");
   const [own, setOwn] = useState<SelfUpdate>();
   const [rows, setRows] = useState<Row[]>([]);
@@ -101,22 +151,36 @@ function Panel() {
     setMessage("");
     setQuery("");
   }
+  function applyScan(scan: Scan) {
+    setRows(scan.rows);
+    setPrefs(scan.settings);
+    setPartial(!scan.complete);
+    setChannel(scan.channel);
+    setOwn({ ...scan.own, version: scan.own.version || installedVersion });
+  }
   async function refresh(force = false) {
     setRows(await rpc<Row[]>("inventory"));
-    setRows(await rpc<Row[]>("check", { force }));
-    await checkSelf(force);
+    applyScan(await rpc<Scan>("scan", { force }));
   }
-  async function checkSelf(force: boolean, choice?: Channel) {
+  async function checkSelf(force: boolean, choice: Channel) {
     setOwn(undefined);
-    setChannel(await rpc<Channel>("self_channel", choice ? {channel:choice} : {}));
+    setChannel(await rpc<Channel>("self_channel", {channel:choice}));
     try {
       setOwn(await rpc<SelfUpdate>("self_check", { force }));
     } catch (error) {
       setOwn({version:installedVersion, status:"Update check failed. " + String(error)});
     }
+    setPrefs(await rpc<Preferences>("preferences"));
+  }
+  function configure(change: Partial<Preferences>) {
+    return run("Saving settings…", async () => {
+      setPrefs(await rpc<Preferences>("preferences", change));
+    });
   }
   useEffect(() => {
+    subscribers.add(applyScan);
     void run("Checking installed versions…", () => refresh());
+    return () => { subscribers.delete(applyScan); };
   }, []);
   async function prepare(rel: Release, asset: Asset, expected: string) {
     setPreview(
@@ -338,6 +402,12 @@ function Panel() {
               "Tracked • " + linked.length + "   Updates • " + (updates.length + (own?.asset ? 1 : 0))
             }
           >
+            {prefs && note(prefs.last
+              ? "Last successful check • " + new Date(prefs.last * 1000).toLocaleString()
+              : "No successful check yet")}
+            {prefs && prefs.retry * 1000 > Date.now()
+              ? note("GitHub rate limit • Retry after " + new Date(prefs.retry * 1000).toLocaleTimeString())
+              : partial && note("Some checks failed. The update count may be incomplete.")}
             {button("Check for updates", () =>
               run("Refreshing…", () => refresh(true)),
             )}
@@ -346,6 +416,31 @@ function Panel() {
                 "Search above to install a plugin or link an existing one below.",
               )}
           </PanelSection>
+          {prefs && <PanelSection title="Settings">
+            {button(settingsOpen ? "Hide update settings" : "Update settings",
+              () => setSettingsOpen(!settingsOpen))}
+            {settingsOpen && <>
+              {note("Background checks run while Decky is active. Updates always require confirmation.")}
+              {button(prefs.hours ? "Every " + prefs.hours + (prefs.hours === 1 ? " hour" : " hours") : "Background checks off",
+                () => {
+                  const options = [0, 1, 6, 12, 24];
+                  return configure({hours: options[(options.indexOf(prefs.hours) + 1) % options.length]});
+                }, "Select to cycle through intervals or turn checks off.")}
+              {button(prefs.notify ? "Notifications on" : "Notifications off",
+                () => configure({notify: !prefs.notify}),
+                "New updates are grouped in a silent notification.")}
+              {prefs.notify && button("Test notification", () =>
+                run("Sending test…", async () => {
+                  toaster.toast({
+                    title: "GitDeck",
+                    body: "Test notification • Update alerts are enabled.",
+                    showToast: true,
+                    playSound: false,
+                  });
+                })
+              )}
+            </>}
+          </PanelSection>}
           {own && (
             <PanelSection title={"GitDeck " + own.version}>
               {note(channel === "preview" ? "Update channel • Stable + prereleases" : "Update channel • Stable only")}
@@ -438,4 +533,5 @@ export default definePlugin(() => ({
     </svg>
   ),
   content: <Panel />,
+  onDismount: startScheduler(),
 }));

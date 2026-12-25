@@ -27,11 +27,23 @@ const replies = {
   prepare: {repo,name:"Demo",version:"2",current:"1",digest:"hash"},
   install: args, search:[repo]
 };
+let poll, cleared=false, queued=[], acknowledged=[];
+const notices=[];
+const settings={hours:6,notify:true,last:1700000000,retry:0};
 globalThis.window = {
+  setInterval(fn,ms) { assert.equal(ms,60000); poll=fn; return 99; },
+  clearInterval(id) { assert.equal(id,99); cleared=true; },
   __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit:{
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
-      return {_version, callable: route => async (action,args) => {
+      return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
+        if(action==="preferences") return {value:Object.assign(settings,args)};
+        if(action==="ack") { acknowledged=args.keys; return {value:true}; }
+        if(action==="scan") {
+          const failed=replies.self_check instanceof Error;
+          return {value:{rows:replies.check, own:failed?{status:"Offline"}:replies.self_check,
+            complete:!failed, settings, alerts:args.scheduled?queued:[], channel:replies.self_channel}};
+        }
         if(action==="self_channel" && args.channel) replies.self_channel=args.channel;
         if(action==="self_check" && replies.self_check instanceof Error) throw replies.self_check;
         assert.equal(route,"request");
@@ -72,8 +84,24 @@ async function click(label) {
   button.props.onClick();
   await tick();
 }
+queued=[{key:"one",name:"Demo",tag:"v2"},{key:"two",name:"GitDeck",tag:"v0.1.4"}];
+await poll();
+assert.equal(notices.length,1);
+assert.deepEqual(acknowledged,["one","two"]);
+assert.equal(notices[0].playSound,false);
+queued=[];
 render();
 await tick();
+assert.ok(JSON.stringify(render()).includes("Last successful check"));
+await click("Update settings");
+await click("Every 6 hours");
+assert.equal(settings.hours,12);
+await click("Test notification");
+assert.match(notices.pop().body,/Test notification/);
+await click("Notifications on");
+assert.ok(!render().some(n=>n.props.children==="Test notification"));
+assert.equal(settings.notify,false);
+await click("Hide update settings");
 assert.equal(nativeCall,undefined);
 replies.self_check.preview=true;
 await click("Include prereleases");
@@ -127,3 +155,9 @@ assertDisclaimerBefore("Install with Decky");
 await click("Back to GitDeck");
 assert.equal(nativeCall,undefined);
 console.log("Panel smoke test passed: search, ZIP review, update handoff and removal cancellation.");
+
+plugin.onDismount();
+assert.ok(cleared);
+await poll();
+assert.equal(notices.length,1);
+console.log("Background toast, acknowledgement, settings and unload passed.");

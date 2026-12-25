@@ -256,3 +256,76 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     def test_semver_order(self):
         versions = ["1.0.0-alpha", "1.0.0-beta", "1.0.0-rc.2", "v1.0.0-rc.10", "1.0.0", "1.1.0-alpha"]
         self.assertEqual(sorted(reversed(versions), key=main.version_key), versions)
+
+    async def test_background_alerts_persist_after_ack(self):
+        self.own_release()
+        self.install_fixture()
+        self.init_link()
+        first = self.plugin._dispatch("scan", {"scheduled": True})
+        self.assertEqual({a["name"] for a in first["alerts"]}, {"Demo", "GitDeck"})
+        self.assertTrue(first["complete"])
+        self.assertTrue(first["settings"]["last"])
+        self.assertIsNone(self.plugin._scan(True, False))
+        self.plugin._dispatch("ack", {"keys": [a["key"] for a in first["alerts"]]})
+        fresh = main.Plugin()
+        await fresh._main()
+        self.assertIsNone(fresh._scan(True, False))
+        with patch.object(main.time, "time", return_value=first["settings"]["last"]+21601):
+            self.assertEqual(fresh._scan(True, False)["alerts"], [])
+
+    def init_link(self):
+        # The GitDeck release fixture also supplies version metadata for Demo.
+        self.plugin.links["Demo"] = "o/r"
+        main.save(self.plugin.state, json.dumps(self.plugin.links).encode())
+
+    def test_prefs_disable_schedule_and_keep_manual(self):
+        self.own_release()
+        self.plugin._dispatch("preferences", {"hours":0})
+        with patch.object(main,"fetch") as get:
+            self.assertIsNone(self.plugin._scan(True, False))
+            get.assert_not_called()
+        manual = self.plugin._scan(False, True)
+        self.assertTrue(manual["own"]["asset"])
+        self.assertFalse(manual["alerts"])
+        for invalid in (-1, True, 0.1, 2, "6"):
+            with self.assertRaises(ValueError):
+                self.plugin._dispatch("preferences", {"hours":invalid})
+
+    async def test_persistent_mute_and_interval(self):
+        self.own_release()
+        self.plugin._dispatch("preferences", {"hours":1, "notify":False})
+        fresh = main.Plugin()
+        await fresh._main()
+        first = fresh._scan(True, False)
+        self.assertEqual(first["alerts"], [])
+        self.assertEqual(first["settings"]["hours"], 1)
+        fresh._dispatch("preferences", {"notify":True})
+        with patch.object(main.time, "time", return_value=first["settings"]["last"]+3601):
+            self.assertEqual(len(fresh._scan(True,False)["alerts"]),1)
+
+    def test_new_version_rearms_notification(self):
+        self.own_release()
+        self.init_link()
+        self.install_fixture()
+        first = self.plugin._scan(True, False)
+        self.plugin._dispatch("ack", {"keys":[a["key"] for a in first["alerts"]]})
+        with patch.object(main.time, "time", return_value=first["settings"]["last"]+21601), \
+                patch.object(self.plugin, "_release", return_value={"files":[{}],"tag":"v2.0.0"}):
+            alerts = self.plugin._scan(True,False)["alerts"]
+            self.assertEqual([(a["name"],a["tag"]) for a in alerts], [("Demo","v2.0.0")])
+
+    def test_partial_and_cached_checks_preserve_timestamp(self):
+        self.own_release()
+        first = self.plugin._scan(False,True)["settings"]["last"]
+        with patch.object(main.time, "time", return_value=first+10):
+            self.assertEqual(self.plugin._scan(False,False)["settings"]["last"],first)
+            with patch.object(main,"fetch",side_effect=OSError("offline")):
+                scan = self.plugin._scan(False,True)
+                self.assertFalse(scan["complete"])
+                self.assertEqual(scan["settings"]["last"],first)
+                self.assertNotIn("asset",scan["own"])
+
+    def test_scheduled_respects_cooldown(self):
+        with patch.object(main,"_retry_at",main.time.time()+300), patch.object(main,"fetch") as get:
+            self.assertIsNone(self.plugin._scan(True, False))
+            get.assert_not_called()

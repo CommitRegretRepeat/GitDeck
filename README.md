@@ -12,7 +12,7 @@ Downloading, installing, updating or removing plugins can introduce malicious fi
 
 GitDeck is experimental and provided as is. Subject to applicable law, its developers, maintainers and contributors make no warranty of security, compatibility, accuracy or uninterrupted operation. To the extent permitted by law, they accept no liability for loss or damage caused by third-party content or services outside their control.
 
-Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.
+Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited.
 
 ## Install and try
 

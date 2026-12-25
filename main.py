@@ -56,7 +56,7 @@ class Redirects(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(url, limit=4 * 1024**2):
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.2"})
     try:
         with urllib.request.build_opener(Redirects()).open(req, timeout=20) as res:
             data = res.read(limit + 1)

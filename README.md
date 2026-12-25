@@ -1,10 +1,22 @@
-# GitDeck 0.1.1
+# GitDeck 0.1.2
 
 An experimental Decky plugin for finding GitHub release ZIPs and checking installed versions from Gaming Mode. The backend uses the Python standard library and Decky's bundled API. GitDeck requests no root flag.
 
+## Plugin risks and liability
+
+Use third-party plugins at your own risk. GitDeck does not endorse them. A matching checksum does not prove safety. Plugins can contain malware, expose private data, cause data loss or conflict with other software. Check the source and back up your data first.
+
+GitDeck helps you find and manage plugins. Its developers, maintainers and contributors do not control third-party repositories, releases or plugins. Search results, version labels and package checks are not security reviews. A trusted source can change or be compromised.
+
+Downloading, installing, updating or removing plugins can introduce malicious files, run code with elevated permissions, change settings, damage files or disrupt your device. Unexpected plugin behaviour and conflicts may affect games, accounts or other plugins. Recovery is not guaranteed.
+
+GitDeck is experimental and provided as is. Subject to applicable law, its developers, maintainers and contributors make no warranty of security, compatibility, accuracy or uninterrupted operation. To the extent permitted by law, they accept no liability for loss or damage caused by third-party content or services outside their control.
+
+Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.
+
 ## Install and try
 
-1. Copy GitDeck-v0.1.1.zip to Downloads on your Deck. Leave the ZIP intact.
+1. Copy GitDeck-v0.1.2.zip to Downloads on your Deck. Leave the ZIP intact.
 2. In Decky settings, enable Developer Mode. Open Developer and choose Install from ZIP. Select the release ZIP and confirm.
 3. Open GitDeck in Quick Access. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
 4. Check the owner, plugin name, package version and root flag. Search results are unreviewed. Selecting a repository downloads its sole ZIP for inspection. If several ZIPs exist, select one.
@@ -34,7 +46,7 @@ npm ci --ignore-scripts
 npm run package
 ```
 
-The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.1.1.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
+The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.1.2.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
 
 ## On-device checks still needed
 

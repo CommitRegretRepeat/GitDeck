@@ -8,9 +8,13 @@ import {
 import { useEffect, useState } from "react";
 
 const disclaimer =
-  "Download and install third-party plugins entirely at your own risk. " +
-  "GitDeck takes no responsibility for any repository, release or plugin accessed through it, " +
-  "or for data loss, malicious files, unexpected plugin behaviour or conflicts with other software.";
+  "Use third-party plugins at your own risk. GitDeck does not endorse them. A matching checksum does not prove safety. Plugins can contain malware, expose private data, cause data loss or conflict with other software. Check the source and back up your data first.";
+const fullNotice = [
+  "GitDeck helps you find and manage plugins. Its developers, maintainers and contributors do not control third-party repositories, releases or plugins. Search results, version labels and package checks are not security reviews. A trusted source can change or be compromised.",
+  "Downloading, installing, updating or removing plugins can introduce malicious files, run code with elevated permissions, change settings, damage files or disrupt your device. Unexpected plugin behaviour and conflicts may affect games, accounts or other plugins. Recovery is not guaranteed.",
+  "GitDeck is experimental and provided as is. Subject to applicable law, its developers, maintainers and contributors make no warranty of security, compatibility, accuracy or uninterrupted operation. To the extent permitted by law, they accept no liability for loss or damage caused by third-party content or services outside their control.",
+  "Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.",
+];
 
 type Row = {
   name: string;
@@ -62,6 +66,7 @@ function Panel() {
   const [remove, setRemove] = useState<Row>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
   async function run(label: string, work: () => Promise<void>) {
@@ -131,23 +136,36 @@ function Panel() {
     </PanelSectionRow>
   );
   const riskNotice = (
-    <PanelSectionRow>
-      <div
-        role="note"
-        style={{
-          borderLeft: "3px solid #ffc466",
-          padding: "4px 10px",
-          margin: "8px 0",
-          fontSize: 14,
-          lineHeight: 1.4,
-        }}
-      >
-        <strong style={{ color: "#ffc466" }}>
-          Third-party plugin disclaimer
-        </strong>
-        <div>{disclaimer}</div>
-      </div>
-    </PanelSectionRow>
+    <>
+      <PanelSectionRow>
+        <div
+          role="note"
+          style={{
+            borderLeft: "3px solid #ffc466",
+            padding: "4px 10px",
+            margin: "8px 0",
+            fontSize: 14,
+            lineHeight: 1.4,
+          }}
+        >
+          <strong style={{ color: "#ffc466" }}>
+            Plugin risks and liability
+          </strong>
+          <div>{disclaimer}</div>
+        </div>
+      </PanelSectionRow>
+      {button(expanded ? "Hide full disclaimer" : "Read full disclaimer", () =>
+        setExpanded(!expanded),
+      )}
+      {expanded &&
+        fullNotice.map((paragraph) => (
+          <PanelSectionRow key={paragraph}>
+            <div style={{ fontSize: 14, lineHeight: 1.45, padding: "5px 0" }}>
+              {paragraph}
+            </div>
+          </PanelSectionRow>
+        ))}
+    </>
   );
   const linked = rows.filter((r) => r.repo);
   const updates = linked.filter((r) => r.status === "Update available");
@@ -227,6 +245,7 @@ function Panel() {
                 remove.version +
                 "? Decky will run its uninstall procedure. Plugin data may be lost.",
             )}
+            {riskNotice}
             {button("Cancel", home)}
             {button("Confirm uninstall", () =>
               run("Removing plugin…", async () => {

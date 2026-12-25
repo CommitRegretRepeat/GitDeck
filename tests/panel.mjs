@@ -55,8 +55,8 @@ function assertDisclaimerBefore(label) {
   const action = nodes.findIndex(n => n.type === "ButtonItem" && n.props.children === label);
   assert.ok(notice >= 0 && notice < action, "Missing disclaimer before " + label);
   const content = JSON.stringify(nodes[notice]);
-  for (const text of ["entirely at your own risk", "repository, release or plugin",
-    "data loss", "malicious files", "unexpected plugin behaviour", "conflicts with other software"]) {
+  for (const text of ["at your own risk", "does not endorse", "does not prove safety",
+    "data loss", "malware", "private data", "conflict with other software"]) {
     assert.ok(content.includes(text), text);
   }
 }
@@ -69,6 +69,15 @@ async function click(label) {
 render();
 await tick();
 assertDisclaimerBefore("Review update");
+await click("Read full disclaimer");
+const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
+for (const clause of ["developers, maintainers and contributors", "elevated permissions",
+    "To the extent permitted by law", "Australian Consumer Law"]) {
+  assert.ok(fullText.includes(clause), clause);
+}
+assert.equal(nativeCall,undefined);
+await click("Hide full disclaimer");
+assert.ok(!JSON.stringify(render()).includes("Australian Consumer Law"));
 await click("Review update");
 assertDisclaimerBefore("Review replacement in Decky");
 assert.equal(nativeCall,undefined);
@@ -76,6 +85,7 @@ await click("Review replacement in Decky");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...args]);
 nativeCall=undefined;
 await click("Uninstall…");
+assertDisclaimerBefore("Confirm uninstall");
 await click("Cancel");
 assert.equal(nativeCall,undefined);
 render().find(n=>n.type==="TextField").props.onChange({target:{value:"Demo"}});

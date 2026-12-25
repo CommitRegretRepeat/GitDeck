@@ -33,6 +33,7 @@ globalThis.window = {
       assert.equal(name,"GitDeck");
       return {_version, callable: route => async (action,args) => {
         if(action==="self_channel" && args.channel) replies.self_channel=args.channel;
+        if(action==="self_check" && replies.self_check instanceof Error) throw replies.self_check;
         assert.equal(route,"request");
         assert.ok(action in replies);
         return {value:replies[action]};
@@ -87,6 +88,12 @@ await click("Use stable only");
 assert.equal(replies.self_channel,"stable");
 assert.equal(nativeCall,undefined);
 await click("Check for updates");
+assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
+replies.self_check = new Error("Offline");
+await click("Check for updates");
+const {readFileSync} = await import("node:fs");
+const version = JSON.parse(readFileSync("package.json","utf8")).version;
+assert.ok(render().some(n=>n.props.title==="GitDeck "+version));
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
 assertDisclaimerBefore("Review update");
 await click("Read full disclaimer");

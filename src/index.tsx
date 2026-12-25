@@ -16,6 +16,7 @@ const fullNotice = [
   "Nothing in this notice excludes or limits any right, guarantee, remedy or liability that cannot lawfully be excluded or limited, including under the Australian Consumer Law where it applies.",
 ];
 
+declare const installedVersion: string;
 type Channel = "stable" | "preview";
 type SelfUpdate = {
   preview?: boolean;
@@ -111,7 +112,7 @@ function Panel() {
     try {
       setOwn(await rpc<SelfUpdate>("self_check", { force }));
     } catch (error) {
-      setOwn({version:"", status:"Update check failed. " + String(error)});
+      setOwn({version:installedVersion, status:"Update check failed. " + String(error)});
     }
   }
   useEffect(() => {

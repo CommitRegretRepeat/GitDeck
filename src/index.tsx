@@ -8,7 +8,7 @@ import {
   PanelSectionRow,
   TextField,
 } from "@decky/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const disclaimer =
   "Use third-party plugins at your own risk. GitDeck does not endorse them. A matching checksum does not prove safety. Plugins can contain malware, expose private data, cause data loss or conflict with other software. Check the source and back up your data first.";
@@ -32,6 +32,7 @@ type Page =
   | "GitDeck"
   | "Discover"
   | "Library"
+  | "Plugin"
   | "Updates"
   | "Settings"
   | "Downloads"
@@ -269,6 +270,12 @@ function Panel() {
   const [message, setMessage] = useState("");
   const [expanded, setExpanded] = useState(false);
 
+  const reader = useRef<HTMLDivElement>(null);
+  function scrollNotice(direction: number) {
+    const box = reader.current;
+    if (box) box.scrollTop += direction * Math.floor(box.clientHeight * 0.8);
+  }
+
   async function run(label: string, work: () => Promise<void>) {
     if (busy) return;
     setBusy(label);
@@ -374,7 +381,7 @@ function Panel() {
     </PanelSectionRow>
   );
   const linked = rows.filter((row) => row.repo);
-  const current = linked.find((row) => row.name === selection) ?? linked[0];
+  const current = linked.find((row) => row.name === selection);
   const pending = linked.filter(
     (row) => !row.paused && row.status === "Update available",
   );
@@ -405,7 +412,7 @@ function Panel() {
     go(
       page === "Downloads"
         ? "Settings"
-        : page === "Link plugin"
+        : page === "Link plugin" || page === "Plugin"
           ? "Library"
           : "GitDeck",
     );
@@ -450,7 +457,9 @@ function Panel() {
         ? "Review package"
         : release
           ? "Release files"
-          : page;
+          : page === "Plugin"
+            ? selection
+            : page;
   const canBack = expanded || page !== "GitDeck";
   return (
     <Focusable
@@ -470,17 +479,30 @@ function Panel() {
         {!expanded && (busy || message) && note(busy || message)}
         {expanded ? (
           <>
-            {note(disclaimer)}
-            {fullNotice.map((paragraph) => (
-              <PanelSectionRow key={paragraph}>
-                <Focusable
-                  tabIndex={0}
-                  style={{ fontSize: 14, lineHeight: 1.45, padding: "6px 0" }}
-                >
-                  {paragraph}
-                </Focusable>
-              </PanelSectionRow>
-            ))}
+            <PanelSectionRow>
+              <div
+                ref={reader}
+                role="region"
+                aria-label="Disclaimer text"
+                style={{
+                  height: "min(30vh, 224px)",
+                  overflowY: "auto",
+                  overscrollBehavior: "contain",
+                  touchAction: "pan-y",
+                  fontSize: 14,
+                  lineHeight: 1.45,
+                  paddingRight: 8,
+                }}
+              >
+                {[disclaimer, ...fullNotice].map((paragraph) => (
+                  <p key={paragraph} style={{ margin: "0 0 12px" }}>
+                    {paragraph}
+                  </p>
+                ))}
+              </div>
+            </PanelSectionRow>
+            {button("Scroll down", () => scrollNotice(1))}
+            {button("Scroll up", () => scrollNotice(-1))}
           </>
         ) : detail ||
           page === "Discover" ||
@@ -514,7 +536,7 @@ function Panel() {
                   button("Track without installing", () =>
                     run("Saving source…", async () => {
                       await rpc("link", { digest: preview.digest });
-                      setPage("Library");
+                      setPage("Plugin");
                       setSelection(preview.name);
                       home();
                       await refresh();
@@ -555,7 +577,7 @@ function Panel() {
                     if (inventory.some((r) => r.name === remove.name))
                       throw Error("Plugin is still installed.");
                     await rpc("unlink", { name: remove.name });
-                    home();
+                    go("Library");
                     await refresh();
                   }),
                 )}
@@ -620,106 +642,104 @@ function Panel() {
               count + " pending" + (partial ? " • Incomplete check" : ""),
             )}
             {button("Settings", () => go("Settings"))}
-            {button("Full disclaimer", () => setExpanded(true))}
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                disabled={!!busy}
+                onClick={() => setExpanded(true)}
+              >
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontWeight: 700,
+                  }}
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="19"
+                    height="19"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      d="M12 2 L23 22 H1 Z"
+                      fill="#ffca63"
+                      stroke="#593700"
+                    />
+                    <path
+                      d="M12 9 V14 M12 17 V18"
+                      stroke="#302000"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                  Full disclaimer
+                </span>
+              </ButtonItem>
+            </PanelSectionRow>
           </>
         ) : page === "Library" ? (
           <>
-            {current ? (
-              <>
-                <PanelSectionRow>
-                  <Focusable
-                    role="tablist"
-                    aria-label="Linked plugins"
-                    flow-children="horizontal"
-                    style={{
-                      display: "flex",
-                      gap: 6,
-                      overflowX: "auto",
-                      padding: "5px 2px",
-                    }}
-                  >
-                    {linked.map((row) => {
-                      const active = row.name === current.name;
-                      return (
-                        <Focusable
-                          key={row.name}
-                          role="tab"
-                          tabIndex={0}
-                          aria-selected={active}
-                          onFocus={(event) => {
-                            event.currentTarget.scrollIntoView({
-                              inline: "nearest",
-                              block: "nearest",
-                            });
-                            setSelection(row.name);
-                          }}
-                          onActivate={() => setSelection(row.name)}
-                          onClick={() => setSelection(row.name)}
-                          style={{
-                            flex: "0 0 auto",
-                            maxWidth: 185,
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            fontSize: 14,
-                            fontWeight: 600,
-                            padding: "8px 10px",
-                            borderRadius: 4,
-                            background: active ? "#135572" : "#243345",
-                            borderBottom: active
-                              ? "3px solid #66dbff"
-                              : "3px solid transparent",
-                          }}
-                        >
-                          {row.name}
-                        </Focusable>
-                      );
-                    })}
-                  </Focusable>
-                </PanelSectionRow>
-                {note(
-                  current.name +
-                    " • " +
-                    current.version +
-                    "\n" +
-                    current.repo +
-                    "\n" +
-                    (current.status || "Checking…") +
-                    (current.tag ? " • " + current.tag : "") +
-                    (current.preview ? " • Prerelease" : ""),
-                )}
-                {channelMenu(
-                  "Plugin update channel",
-                  current.channel || "stable",
-                  (choice) => setPlugin(current, { channel: choice }),
-                )}
-                {button("View release", () =>
-                  run("Checking release…", () =>
-                    choose(current.repo, current.name),
-                  ),
-                )}
-                {button(
-                  current.paused ? "Resume tracking" : "Pause tracking",
-                  () => setPlugin(current, { paused: !current.paused }),
-                )}
-                {button("Uninstall…", () => setRemove(current))}
-                {button(
-                  "Unlink repository",
-                  () =>
-                    run("Unlinking…", async () => {
-                      await rpc("unlink", { name: current.name });
-                      await refresh();
-                    }),
-                  "Keeps the plugin installed.",
-                )}
-              </>
-            ) : (
+            {!linked.length &&
               note(
                 "No linked plugins yet. Install one in Discover or link an existing copy.",
-              )
+              )}
+            {linked.map((row) =>
+              button(
+                row.name,
+                () => {
+                  setSelection(row.name);
+                  go("Plugin");
+                },
+                row.version + (row.paused ? " • Tracking paused" : ""),
+              ),
             )}
             {button("Link installed plugin", () => go("Link plugin"))}
           </>
+        ) : page === "Plugin" ? (
+          current ? (
+            <>
+              {note(
+                current.name +
+                  " • " +
+                  current.version +
+                  "\n" +
+                  current.repo +
+                  "\n" +
+                  (current.status || "Checking…") +
+                  (current.tag ? " • " + current.tag : "") +
+                  (current.preview ? " • Prerelease" : ""),
+              )}
+              {channelMenu(
+                "Plugin update channel",
+                current.channel || "stable",
+                (choice) => setPlugin(current, { channel: choice }),
+              )}
+              {button("View release", () =>
+                run("Checking release…", () =>
+                  choose(current.repo, current.name),
+                ),
+              )}
+              {button(
+                current.paused ? "Resume tracking" : "Pause tracking",
+                () => setPlugin(current, { paused: !current.paused }),
+              )}
+              {button("Uninstall…", () => setRemove(current))}
+              {button(
+                "Unlink repository",
+                () =>
+                  run("Unlinking…", async () => {
+                    await rpc("unlink", { name: current.name });
+                    go("Library");
+                    await refresh();
+                  }),
+                "Keeps the plugin installed.",
+              )}
+            </>
+          ) : (
+            note("This plugin is no longer linked.")
+          )
         ) : page === "Link plugin" ? (
           <>
             {!rows.some((row) => !row.repo) &&
@@ -819,6 +839,12 @@ function Panel() {
           </>
         ) : page === "Settings" && prefs ? (
           <>
+            {button("Download settings", () =>
+              run("Reading cache…", async () => {
+                setCache(await rpc<Cache>("downloads"));
+                go("Downloads");
+              }),
+            )}
             {channelMenu("GitDeck update channel", channel, (choice) =>
               run("Checking GitDeck…", () => checkSelf(true, choice)),
             )}
@@ -853,13 +879,6 @@ function Panel() {
                   });
                 }),
               )}
-
-            {button("Download settings", () =>
-              run("Reading cache…", async () => {
-                setCache(await rpc<Cache>("downloads"));
-                go("Downloads");
-              }),
-            )}
           </>
         ) : page === "Downloads" ? (
           <>

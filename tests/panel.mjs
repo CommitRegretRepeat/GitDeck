@@ -8,6 +8,10 @@ globalThis.SP_JSX = {jsx, jsxs:jsx, Fragment:"fragment"};
 import {afterPatch} from "../node_modules/@decky/ui/dist/utils/patcher.js";
 globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="afterPatch"?afterPatch:key});
 globalThis.SP_REACT = {
+  useRef(initial) {
+    const i = cursor++;
+    return states[i] ??= {current:initial};
+  },
   useState(initial) {
     const i = cursor++;
     if (!(i in states)) states[i] = initial;
@@ -88,20 +92,24 @@ function render() {
   walk(plugin.content.type());
   return nodes;
 }
+function labelOf(n){
+  const child=n.props.children;
+  return child?.type==="span" ? child.props.children.at(-1) : child;
+}
 function buttons(){
-  return render().filter(n=>n.type==="ButtonItem").map(n=>n.props.children);
+  return render().filter(n=>n.type==="ButtonItem").map(labelOf);
 }
 function assertNoFooter(){
-  assert.ok(!render().some(n=>n.props.children==="Full disclaimer"));
+  assert.ok(!render().some(n=>n.type==="ButtonItem" && labelOf(n)==="Full disclaimer"));
 }
 function assertFooter(){
   const nodes=render();
-  assert.equal(nodes.at(-1).type,"ButtonItem");
-  assert.equal(nodes.at(-1).props.children,"Full disclaimer");
+  assert.equal(buttons().at(-1),"Full disclaimer");
+  assert.ok(nodes.some(n=>n.type==="svg" && n.props["aria-hidden"]));
   assert.ok(!JSON.stringify(nodes).includes("at your own risk"));
 }
 async function click(label) {
-  const button=render().find(n=>n.props.onClick && n.props.children===label);
+  const button=render().find(n=>n.props.onClick && labelOf(n)===label);
   assert.ok(button && !button.props.disabled, label);
   button.props.onClick();
   await tick();
@@ -126,6 +134,14 @@ assert.deepEqual(buttons(),["Discover","Library","Updates","Settings","Full disc
 assertFooter();
 await click("Full disclaimer");
 assertNoFooter();
+const region=render().find(n=>n.props.role==="region");
+assert.equal(region.props.style.overflowY,"auto");
+const box={clientHeight:200,scrollTop:0};
+region.props.ref.current=box;
+await click("Scroll down");
+assert.equal(box.scrollTop,160);
+await click("Scroll up");
+assert.equal(box.scrollTop,0);
 const fullText = render().map(n=>n.props.children).filter(s=>typeof s==="string").join(" ");
 for (const clause of ["developers, maintainers and contributors", "elevated permissions",
     "To the extent permitted by law", "Australian Consumer Law"]) {
@@ -137,6 +153,7 @@ assert.ok(!JSON.stringify(render()).includes("Australian Consumer Law"));
 assertFooter();
 await click("Settings");
 assertNoFooter();
+assert.equal(render().filter(n=>["ButtonItem","DropdownItem"].includes(n.type))[1].props.children,"Download settings");
 await click("Download settings");
 assertNoFooter();
 await click("Keep previous version • Off");
@@ -216,8 +233,12 @@ nativeCall=undefined;
 await click("Back");
 await click("Library");
 assertNoFooter();
-assert.equal(render().filter(n=>n.props.role==="tab").length,2);
+const library=["Back","Demo","Second","Link installed plugin"];
+assert.deepEqual(buttons(),library);
 await click("Second");
+assertNoFooter();
+assert.ok(render().some(n=>n.type==="PanelSection" && n.props.title==="Second"));
+assert.ok(!buttons().includes("Demo"));
 await chooseOption("Plugin update channel","preview");
 assert.equal(replies.check[1].channel,"preview");
 assert.equal(replies.self_channel,"stable");
@@ -225,6 +246,8 @@ await click("Pause tracking");
 assert.ok(replies.check[1].paused);
 await click("Resume tracking");
 assert.ok(!replies.check[1].paused);
+render().find(n=>n.props.onCancel).props.onCancel({stopPropagation(){},preventDefault(){}});
+assert.deepEqual(buttons(),library);
 await click("Demo");
 assert.ok(buttons().includes("View release"));
 await click("View release");
@@ -233,6 +256,8 @@ await click("Uninstall…");
 assertNoFooter();
 await click("Cancel");
 assert.equal(nativeCall,undefined);
+await click("Back");
+assert.deepEqual(buttons(),library);
 await click("Back");
 await click("Discover");
 assertNoFooter();

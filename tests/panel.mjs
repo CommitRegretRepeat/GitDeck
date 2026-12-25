@@ -39,7 +39,7 @@ let poll, cleared=false, queued=[], acknowledged=[];
 const notices=[];
 const settlements=[];
 const cache={count:2,size:1024,protected:0,policy:{install:true,update:true,cancel:true,backup:false}};
-let promptHandler,complete;
+let promptHandler,batchHandler,complete;
 const settings={hours:6,notify:true,last:1700000000,retry:0};
 globalThis.window = {
   setInterval(fn,ms) { assert.equal(ms,60000); poll=fn; return 99; },
@@ -57,6 +57,14 @@ globalThis.window = {
         if(!accepted && action==="scan" && args.scheduled)return {value:null};
         assert.ok(accepted,action);
         if(["install","self_install"].includes(action)) assert.equal(args.confirmed,true);
+        if(action==="prepare_update"){
+          if(args.name==="Ambiguous")return {error:"Select a ZIP individually."};
+          return {value:{...replies.prepare,name:args.name,digest:args.name}};
+        }
+        if(action==="update_all"){
+          assert.equal(args.confirmed,true);
+          return {value:args.digests.map(hash=>({hash,name:hash,artifact:"file:///"+hash,version:"2",install_type:2}))};
+        }
         if(action==="downloads"){Object.assign(cache.policy,args);return {value:cache};}
         if(action==="clear_cache"){cache.count=0;return {value:cache};}
         if(action==="settle"){settlements.push(args);return {value:true};}
@@ -82,11 +90,12 @@ globalThis.window = {
     }
   },
   DeckyBackend:{
-    addEventListener:(_,fn)=>promptHandler=fn,
-    removeEventListener:()=>promptHandler=undefined,
+    addEventListener:(event,fn)=>event.includes("multiple")?batchHandler=fn:promptHandler=fn,
+    removeEventListener:event=>event.includes("multiple")?batchHandler=undefined:promptHandler=undefined,
     call:()=>new Promise(resolve=>complete=resolve),
     callable:route=>async(...data)=>{
       nativeCall=[route,...data];
+      if(route==="utilities/install_plugins")batchHandler("batch1",data[0]);
       if (route==="utilities/install_plugin") promptHandler(data[1],data[2],"request1",data[3]);
     }
   }
@@ -224,6 +233,31 @@ assert.ok(JSON.stringify(render()).includes("GitDeck • Self-update"));
 assert.ok(JSON.stringify(render()).includes("Prerelease"));
 assert.ok(buttons().includes("Demo") && !buttons().includes("Second"));
 assert.equal(nativeCall,undefined);
+replies.check.push(...["Extra","Ambiguous","Paused"].map(name=>({
+  name,version:"1",repo:"owner/"+name,status:"Update available",paused:name==="Paused"
+})));
+await click("Check for updates");
+await click("Update all");
+assert.ok(JSON.stringify(render()).includes("Select a ZIP individually."));
+assert.ok(buttons().includes("Confirm updates (2)"));
+await click("Cancel");
+assert.equal(nativeCall,undefined);
+for (const outcome of ["cancel","confirmed"]){
+  await click("Update all");
+  await click("Confirm updates (2)");
+  assert.equal(nativeCall[0],"utilities/install_plugins");
+  assert.deepEqual(nativeCall[1].map(x=>x.name),["Demo","Extra"]);
+  window.DeckyBackend.call("utilities/"+(outcome==="cancel"?"cancel":"confirm")+"_plugin_install","batch1");
+  assert.equal(settlements.length,0);
+  complete();
+  await tick();
+  assert.deepEqual(settlements.splice(0),["Demo","Extra"].map(digest=>({digest,outcome})));
+  assert.equal(batchHandler,undefined);
+  assert.ok(JSON.stringify(render()).includes(outcome==="cancel"?"Plugin updates cancelled":"Verified 2 of 2"));
+  nativeCall=undefined;
+}
+replies.check.splice(2);
+await click("Check for updates");
 await click("Update GitDeck");
 assert.equal(nativeCall,undefined);
 assert.ok(JSON.stringify(render()).includes("incomplete, experimental"));

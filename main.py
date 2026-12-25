@@ -134,7 +134,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.3.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.3.1"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -698,6 +698,63 @@ class Plugin:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
+    def _validated(self, digest):
+        info = self.staged.get(digest)
+        if not info:
+            raise ValueError("Package expired. Review the release again.")
+        row = self._target(info, info["name"] if info["current"] else "")
+        if (row["version"] if row else "") != info["current"]:
+            raise ValueError("Installed version changed. Review the release again.")
+        path = self.cache / ("gitdeck-" + info["digest"] + ".zip")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != info["digest"]:
+            raise ValueError("Staged package has changed.")
+        if row and row["repo"] and row["repo"].lower() != info["repo"].lower():
+            raise ValueError("Source changed. Review again.")
+        if info.get("preview") and self._source(info["name"])["channel"] != "preview":
+            raise ValueError("Prereleases are disabled. Review the release again.")
+        return info, row, path
+
+    def _prepare_update(self, name):
+        source = self._source(name)
+        if not source["repo"] or source["paused"] or name.casefold() == "gitdeck":
+            raise ValueError("Tracking is inactive.")
+        rel = self._release(source["repo"], expected=name)
+        if len(rel["files"]) != 1:
+            raise ValueError("Select a ZIP individually." if rel["files"] else "No packaged ZIP.")
+        info = self._prepare(source["repo"], rel["files"][0]["id"], name)
+        if (status(info["current"], info["version"]) != "Update available"
+                or status(info["version"], info["tag"]) != "Current"):
+            if self.policy["cancel"]:
+                self._discard(info["digest"])
+            raise ValueError("Review the package version individually.")
+        return info
+
+    def _update_all(self, digests):
+        if not digests or len(set(digests)) != len(digests):
+            raise ValueError("Choose distinct updates.")
+        requests = []
+        checked = []
+        for digest in digests:
+            info, row, path = self._validated(digest)
+            if (not row or row["paused"] or row["repo"] != info["repo"]
+                    or status(row["version"], info["version"]) != "Update available"
+                    or status(info["version"], info["tag"]) != "Current"):
+                raise ValueError("Plugin or release changed. Review updates again.")
+            checked.append(info)
+            requests.append(dict(artifact="file://" + str(path), name=info["name"],
+                                 version=info["version"], hash=digest, install_type=2))
+        # Decky receives nothing until every ZIP and optional backup is ready.
+        reserved = []
+        try:
+            for info in checked:
+                self._reserve(info["digest"], info)
+                reserved.append(info["digest"])
+        except Exception:
+            for digest in reserved:
+                self._finish(digest, "cancel")
+            raise
+        return requests
+
     def _dispatch(self, action, args):
         if action in ("terms", "accept_terms"):
             if args.get("document") != TERMS_HASH:
@@ -715,7 +772,7 @@ class Plugin:
                 return None
             raise ValueError("Accept GitDeck’s terms to continue.")
 
-        if action in ("install", "self_install") and args.get("confirmed") is not True:
+        if action in ("install", "self_install", "update_all") and args.get("confirmed") is not True:
             raise ValueError("Review and confirm the selected release before installing.")
         if action == "downloads":
             self._clean()
@@ -788,6 +845,10 @@ class Plugin:
                         row.update(status=str(err), failed=True)
                 output.append(row)
             return output
+        if action == "prepare_update":
+            return self._prepare_update(args["name"])
+        if action == "update_all":
+            return self._update_all(args["digests"])
         if action == "prepare":
             return self._prepare(repository(args["repo"]), args["id"], args.get("expected", ""))
         if action == "unlink":
@@ -798,19 +859,9 @@ class Plugin:
             save(self.state, json.dumps(self.links).encode())
             return True
         if action in ("link", "install"):
-            info = self.staged[args["digest"]]
-            row = self._target(info, info["name"] if info["current"] else "")
-            if (row["version"] if row else "") != info["current"]:
-                raise ValueError("Installed version changed. Review the release again.")
+            info, row, path = self._validated(args["digest"])
             if not row and action == "link":
                 raise ValueError("Plugin is not installed.")
-            path = self.cache / ("gitdeck-" + info["digest"] + ".zip")
-            if hashlib.sha256(path.read_bytes()).hexdigest() != info["digest"]:
-                raise ValueError("Staged package has changed.")
-            if row and row["repo"] and row["repo"].lower() != info["repo"].lower():
-                raise ValueError("Source changed. Review again.")
-            if info.get("preview") and self._source(info["name"])["channel"] != "preview":
-                raise ValueError("Prereleases are disabled. Review the release again.")
             if action == "install":
                 self._reserve(info["digest"], info)
             self.links[info["name"]] = info["repo"]

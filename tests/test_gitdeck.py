@@ -125,10 +125,75 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.prepare()
 
     def test_manual_confirmations_required(self):
-        for action in ("install", "self_install"):
+        for action in ("install", "self_install", "update_all"):
             for args in ({}, {"confirmed":False}, {"confirmed":1}):
                 with self.assertRaisesRegex(ValueError,"Review and confirm"):
                     self.plugin._dispatch(action, args)
+
+    def batch_fixture(self):
+        self.install_fixture()
+        self.plugin.links.update(Demo="o/r", Other="o/other")
+        first = self.plugin._dispatch("prepare_update", dict(name="Demo"))
+        folder = self.base / "Other"
+        folder.mkdir()
+        (folder/"plugin.json").write_text('{"name":"Other"}')
+        (folder/"package.json").write_text('{"version":"1.8.0"}')
+        self.data = package(name="Other",folder="Other")
+        self.asset.update(size=len(self.data),digest="sha256:"+hashlib.sha256(self.data).hexdigest(),
+                          browser_download_url="https://github.com/o/other/releases/download/v1/Other.zip")
+        second = self.plugin._dispatch("prepare_update", dict(name="Other"))
+        return [first["digest"], second["digest"]]
+
+    def test_batch_independent_completion(self):
+        digests = self.batch_fixture()
+        requests = self.plugin._dispatch("update_all",dict(confirmed=True,digests=digests))
+        self.assertEqual([r["name"] for r in requests],["Demo","Other"])
+        self.assertEqual([r["hash"] for r in requests],digests)
+        self.assertTrue(all(r["install_type"]==2 for r in requests))
+        paths = [Path(r["artifact"][7:]) for r in requests]
+        self.plugin._clean(clear=True)
+        self.assertTrue(all(p.exists() for p in paths))
+        with zipfile.ZipFile(paths[0]) as z:
+            z.extractall(self.base)
+        self.assertTrue(self.plugin._finish(digests[0],"confirmed"))
+        self.assertFalse(self.plugin._finish(digests[1],"confirmed"))
+        self.assertFalse(paths[0].exists())
+        self.assertTrue(paths[1].exists())
+        self.assertFalse(self.plugin.active)
+
+    def test_batch_rechecks_all_before_handoff(self):
+        digests = self.batch_fixture()
+        self.plugin._set_source(dict(name="Other",repo="o/other",paused=True))
+        with self.assertRaises(ValueError):
+            self.plugin._update_all(digests)
+        self.plugin._set_source(dict(name="Other",repo="o/other",paused=False))
+        (self.base/("gitdeck-"+digests[1]+".zip")).write_bytes(b"bad")
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.plugin._update_all(digests)
+        self.assertFalse(self.plugin.active)
+
+    def test_batch_rollback(self):
+        digests = self.batch_fixture()
+        original = self.plugin._reserve
+        def reserve(digest,info):
+            if digest==digests[1]:
+                raise ValueError("backup failed")
+            original(digest,info)
+        with patch.object(self.plugin,"_reserve",reserve), self.assertRaisesRegex(ValueError,"backup failed"):
+            self.plugin._update_all(digests)
+        self.assertFalse(self.plugin.active)
+        self.assertFalse(list(self.base.glob("*.pending")))
+
+    def test_batch_skip_ambiguous_paused_and_self(self):
+        self.install_fixture()
+        self.plugin.links["Demo"]="o/r"
+        with patch.object(self.plugin,"_release",return_value=dict(files=[{},{}])):
+            with self.assertRaisesRegex(ValueError,"individually"):
+                self.plugin._prepare_update("Demo")
+        self.plugin._set_source(dict(name="Demo",repo="o/r",paused=True))
+        for name in ("Demo","GitDeck","Unknown"):
+            with self.assertRaisesRegex(ValueError,"inactive"):
+                self.plugin._prepare_update(name)
 
     def test_new(self):
         info=self.prepare()

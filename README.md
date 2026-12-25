@@ -1,9 +1,9 @@
-# GitDeck 0.3.0
+# GitDeck 0.3.1
 
 An experimental Decky plugin for finding GitHub release ZIPs and checking installed versions from Gaming Mode. The backend uses Python and Decky's bundled libraries. GitDeck requests no root flag.
 
 > [!IMPORTANT]
-> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.3.0.zip** for this version. Leave it zipped.
+> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.3.1.zip** for this version. Leave it zipped.
 >
 > **Source code (zip)** and **Code → Download ZIP** omit the compiled interface. Installing either can cause a “Failed to fetch dynamically imported module” error. If that happens, install the packaged ZIP from Assets.
 
@@ -30,16 +30,22 @@ GitDeck keeps the acceptance flag, terms version, document checksum and UTC time
 
 ## Install and try
 
-1. Copy GitDeck-v0.3.0.zip to Downloads on your Deck. Leave the ZIP intact.
+1. Copy GitDeck-v0.3.1.zip to Downloads on your Deck. Leave the ZIP intact.
 2. In Decky settings, enable Developer Mode. Open Developer and choose Install from ZIP. Select the release ZIP and confirm.
 3. Open GitDeck in Quick Access, review and accept the terms if you agree, then select **Discover**. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
 4. Check the owner, plugin name, package version and root flag. Search results are unreviewed. Selecting a repository downloads its sole ZIP for inspection. If several ZIPs exist, select one.
 5. To check the workflow without installing anything else, choose **Back**. To install, choose **Install Anyway** or **Confirm replacement** and confirm in Decky's prompt.
 6. When Decky finishes, reopen GitDeck and choose **Updates → Check for updates** to verify the installed version. A submitted request alone does not establish success.
 
+## Update all plugins
+
+Choose **Updates → Update all** when plugin updates are pending. GitDeck prepares each linked, unpaused plugin using its selected channel. Review the versions, sources, permissions and any skipped plugins before selecting **Confirm updates**. Decky opens a single prompt and installs the approved packages in sequence. GitDeck itself updates separately.
+
+Releases with several ZIPs need individual selection. Packages that fail validation or exceed available staging space are skipped with an explanation. Existing download cleanup and backup preferences apply per plugin. A failed installation does not roll back earlier updates. Check any unverified plugins individually.
+
 ## Update GitDeck
 
-If v0.1.3 reports a certificate error, install GitDeck-v0.3.0.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
+If v0.1.3 reports a certificate error, install GitDeck-v0.3.1.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
 
 On v0.1.5 through v0.1.8, enable **Include prereleases** and choose **Check for updates**. On v0.2.0 and later, use **Settings → GitDeck update channel** and **Updates → Check for updates**. After acceptance, on opening the panel, GitDeck checks the selected release channel of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it, review the source and versions, choose **Confirm GitDeck update** and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
 
@@ -86,7 +92,7 @@ Each plugin page has an independent **Plugin update channel**. Existing and new 
 
 - For third-party plugins, public repositories and packaged ZIPs only. Discover uses stable releases. Each archive needs one folder containing plugin.json, package.json and dist/index.js. Source builds, remote_binary entries and third-party replacements of GitDeck are unsupported.
 - Version checks compare numeric tags such as v1.10.0 with package versions. Other formats may require manual comparison. A release tag can differ from the version inside its ZIP.
-- After acceptance, checks run when the panel mounts, with a 30-minute in-memory release cache. Manual refresh bypasses that cache. Checks run sequentially. GitHub rate limits apply. No unattended installation, bulk updates or automatic recovery.
+- After acceptance, checks run when the panel mounts, with a 30-minute in-memory release cache. Manual refresh bypasses that cache. Checks run sequentially. GitHub rate limits apply. No unattended installation or automatic recovery.
 - Sources persist by plugin name in Decky's GitDeck settings directory. A source is saved before native confirmation. Cancelling can leave that association saved. Only installed plugins appear under Tracked. GitDeck does not change store update settings.
 - Downloads are limited to 64 MiB, 4096 entries and 256 MiB expanded. The staging area under Decky's GitDeck data directory is capped at 256 MiB. ZIPs older than 24 hours are cleared when idle at startup, on scheduled maintenance and before staging. Reopen a stale preview before confirming.
 - GitDeck checks ZIP structure and GitHub's SHA-256 when supplied. A matching hash cannot establish author trust. Plugins may execute code and uninstall hooks. Back up important settings before replacing anything. Restoring a saved version is manual.
@@ -101,9 +107,9 @@ npm ci --ignore-scripts
 npm run package
 ```
 
-The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.3.0.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
+The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.3.1.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
 
-## On-device checks for v0.3.0
+## On-device checks for v0.3.1
 
 1. Upgrade from v0.2.4 and verify that existing sources and GitDeck’s own channel persist.
 2. Open plugin pages from Library with the D-pad and touch. Check long names and Back navigation.
@@ -113,6 +119,8 @@ The command checks project TypeScript, builds dist/index.js, runs the backend su
 
 6. Decline on a fresh installation, then reopen the terms. Verify the toggle starts off and only explicit acceptance enables the plugin. Reopen GitDeck to confirm the prompt stays dismissed.
 7. Open a package review, inspect the repository and cancel. Repeat for a plugin replacement and GitDeck self-update. No Decky prompt should open until confirmation.
+
+8. With two plugin updates pending, test **Update all**. Cancel in GitDeck and then in Decky. Repeat and confirm both updates. Check installed versions, cleanup and that GitDeck remains separate.
 
 ## Maintaining the terms
 

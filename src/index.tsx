@@ -127,7 +127,7 @@ function startScheduler() {
 }
 
 // Private Loader interface. All changes go through Loader, never direct file edits.
-function native(action: "install" | "uninstall") {
+function native(action: "install" | "uninstall" | "batch") {
   const backend = (
     window as unknown as {
       DeckyBackend?: {
@@ -137,7 +137,11 @@ function native(action: "install" | "uninstall") {
   ).DeckyBackend;
   if (!backend?.callable)
     throw Error("This Decky build lacks the required installer interface.");
-  return backend.callable("utilities/" + action + "_plugin");
+  return backend.callable(
+    action === "batch"
+      ? "utilities/install_plugins"
+      : "utilities/" + action + "_plugin",
+  );
 }
 
 type Cleanup = "install" | "update" | "cancel" | "backup";
@@ -153,17 +157,37 @@ type PromptListener = (
   id: string,
   digest: string,
 ) => void;
+type InstallRequest = {
+  artifact: string;
+  name: string;
+  version: string;
+  hash: string;
+  install_type: number;
+};
+type BatchListener = (id: string, requests: InstallRequest[]) => void;
+type Batch = { ready: Preview[]; skipped: string[] };
 type Router = {
   call: (...args: unknown[]) => Promise<unknown>;
-  addEventListener: (event: string, listener: PromptListener) => void;
-  removeEventListener: (event: string, listener: PromptListener) => void;
+  addEventListener: (
+    event: string,
+    listener: PromptListener | BatchListener,
+  ) => void;
+  removeEventListener: (
+    event: string,
+    listener: PromptListener | BatchListener,
+  ) => void;
 };
 
-const prompts = new Map<string, string>();
+const prompts = new Map<string, string[]>();
+const batchNames = new Map<string, string[]>();
+const batchListeners = new Set<(summary: string) => void>();
+const groups = new Set<InstallRequest[]>();
 const waiting = new Map<string, unknown[]>();
 const cacheListeners = new Set<() => void>();
 let detach: (() => void) | undefined;
 function stopObserving() {
+  groups.clear();
+  batchNames.clear();
   waiting.clear();
   prompts.clear();
   const remove = detach;
@@ -171,7 +195,7 @@ function stopObserving() {
   remove?.();
 }
 
-function observeInstall(args: unknown[]) {
+function observeInstall(args: unknown[], batch?: InstallRequest[]) {
   const backend = (window as unknown as { DeckyBackend?: Router }).DeckyBackend;
   if (
     !backend?.addEventListener ||
@@ -179,51 +203,102 @@ function observeInstall(args: unknown[]) {
     !backend.removeEventListener
   )
     return;
-  waiting.set(String(args[3]), args);
+  if (batch) groups.add(batch);
+  else waiting.set(String(args[3]), args);
   if (detach) return;
   const event = "loader/add_plugin_install_prompt";
   const prompt: PromptListener = (name, version, id, digest) => {
     const request = waiting.get(digest);
     if (request && request[1] === name && request[2] === version) {
       waiting.delete(digest);
-      prompts.set(id, digest);
+      prompts.set(id, [digest]);
+    }
+  };
+  const groupEvent = "loader/add_multiple_plugins_install_prompt";
+  const groupPrompt: BatchListener = (id, requests) => {
+    for (const group of groups) {
+      if (
+        group.length !== requests.length ||
+        !group.every(
+          (item, i) =>
+            item.hash === requests[i].hash &&
+            item.name === requests[i].name &&
+            item.version === requests[i].version &&
+            item.artifact === requests[i].artifact,
+        )
+      )
+        continue;
+      groups.delete(group);
+      batchNames.set(
+        id,
+        group.map((item) => item.name),
+      );
+      prompts.set(
+        id,
+        group.map((item) => item.hash),
+      );
+      break;
     }
   };
   // Decky dispatches a prompt before it consumes the ZIP. Observe only the
   // matching modal's resolved call and always return Decky's original promise.
   const patch = afterPatch(backend, "call", ([route, id], result) => {
-    const digest = prompts.get(id);
+    const digests = prompts.get(id);
     const cancel = route === "utilities/cancel_plugin_install";
-    if (digest && (cancel || route === "utilities/confirm_plugin_install")) {
+    if (digests && (cancel || route === "utilities/confirm_plugin_install")) {
       prompts.delete(id);
+      const names = batchNames.get(id);
+      batchNames.delete(id);
+      const settle = (outcome: string) =>
+        Promise.all(
+          digests.map((digest) => rpc<boolean>("settle", { digest, outcome })),
+        );
       void Promise.resolve(result)
         .then(
-          () =>
-            rpc("settle", { digest, outcome: cancel ? "cancel" : "confirmed" }),
-          () => rpc("settle", { digest, outcome: "unknown" }),
+          () => settle(cancel ? "cancel" : "confirmed"),
+          () => settle("unknown"),
         )
-        .then(() => cacheListeners.forEach((fn) => fn()))
+        .then((results) => {
+          cacheListeners.forEach((fn) => fn());
+          if (names) {
+            const unverified = names.filter((_, index) => !results[index]);
+            const summary = cancel
+              ? "Plugin updates cancelled."
+              : "Verified " +
+                (names.length - unverified.length) +
+                " of " +
+                names.length +
+                " updates." +
+                (unverified.length
+                  ? " Check individually: " + unverified.join(", ")
+                  : "");
+            batchListeners.forEach((fn) => fn(summary));
+          }
+        })
         .catch((error) => console.warn("GitDeck cleanup deferred", error));
-      if (!prompts.size && !waiting.size)
+      if (!prompts.size && !waiting.size && !groups.size)
         queueMicrotask(() => {
-          if (!prompts.size && !waiting.size) stopObserving();
+          if (!prompts.size && !waiting.size && !groups.size) stopObserving();
         });
     }
     return result;
   });
   detach = () => {
+    backend.removeEventListener(groupEvent, groupPrompt);
     backend.removeEventListener(event, prompt);
     patch.unpatch();
   };
+  backend.addEventListener(groupEvent, groupPrompt);
   backend.addEventListener(event, prompt);
 }
 
 async function submit(
   install: (...args: unknown[]) => Promise<void>,
   args: unknown[],
+  batch?: InstallRequest[],
 ) {
   try {
-    observeInstall(args);
+    observeInstall(args, batch);
   } catch (error) {
     console.warn("GitDeck will reconcile downloads on restart", error);
   }
@@ -231,8 +306,9 @@ async function submit(
     await install(...args);
   } catch (error) {
     // A transport failure does not prove that Loader discarded its request.
-    waiting.delete(String(args[3]));
-    if (!prompts.size && !waiting.size) stopObserving();
+    if (batch) groups.delete(batch);
+    else waiting.delete(String(args[3]));
+    if (!prompts.size && !waiting.size && !groups.size) stopObserving();
     throw error;
   }
 }
@@ -272,6 +348,7 @@ function Panel() {
     "loading" | "review" | "declined" | "accepted"
   >("loading");
   const [agree, setAgree] = useState(false);
+  const [batch, setBatch] = useState<Batch>();
   const [selfReview, setSelfReview] = useState<SelfUpdate>();
   const [expanded, setExpanded] = useState(false);
 
@@ -353,10 +430,16 @@ function Panel() {
   useEffect(() => {
     subscribers.add(applyScan);
     cacheListeners.add(updateCache);
+    const completed = (summary: string) => {
+      setMessage(summary);
+      void refresh().catch(console.warn);
+    };
+    batchListeners.add(completed);
     void checkTerms();
     return () => {
       subscribers.delete(applyScan);
       cacheListeners.delete(updateCache);
+      batchListeners.delete(completed);
     };
   }, []);
   useEffect(() => {
@@ -411,6 +494,36 @@ function Panel() {
   );
   const count = pending.length + (own?.asset ? 1 : 0);
   const detail = Boolean(release || preview || remove);
+  useEffect(() => {
+    if (!batch) return;
+    return () => {
+      for (const item of batch.ready)
+        void rpc("abandon", { digest: item.digest }).catch(console.warn);
+    };
+  }, [batch]);
+  function reviewAll() {
+    return run("Preparing updates…", async () => {
+      const review: Batch = { ready: [], skipped: [] };
+      for (const [index, row] of pending.entries()) {
+        setBusy(
+          "Checking " +
+            (index + 1) +
+            " of " +
+            pending.length +
+            " • " +
+            row.name,
+        );
+        try {
+          review.ready.push(
+            await rpc<Preview>("prepare_update", { name: row.name }),
+          );
+        } catch (error) {
+          review.skipped.push(row.name + " • " + String(error));
+        }
+      }
+      setBatch(review);
+    });
+  }
   function go(next: Page) {
     home();
     setConfirmClear(false);
@@ -419,6 +532,11 @@ function Panel() {
   function back() {
     if (busy) return;
     if (expanded) return setExpanded(false);
+    if (batch) {
+      setBatch(undefined);
+      setMessage("");
+      return;
+    }
     if (selfReview) return setSelfReview(undefined);
     if (remove) return setRemove(undefined);
     if (preview || release) {
@@ -490,17 +608,19 @@ function Panel() {
     ? "Disclaimer & Terms"
     : consent !== "accepted"
       ? "Welcome to GitDeck"
-      : selfReview
-        ? "Review GitDeck update"
-        : remove
-          ? "Confirm removal"
-          : preview
-            ? "Review package"
-            : release
-              ? "Release files"
-              : page === "Plugin"
-                ? selection
-                : page;
+      : batch
+        ? "Review plugin updates"
+        : selfReview
+          ? "Review GitDeck update"
+          : remove
+            ? "Confirm removal"
+            : preview
+              ? "Review package"
+              : release
+                ? "Release files"
+                : page === "Plugin"
+                  ? selection
+                  : page;
   const canBack = expanded || page !== "GitDeck";
   return (
     <Focusable
@@ -628,6 +748,64 @@ function Panel() {
                 })}
               </>
             )}
+          </>
+        ) : batch ? (
+          <>
+            {note(
+              batch.ready.length +
+                " ready • " +
+                batch.skipped.length +
+                " skipped. GitDeck updates separately.",
+            )}
+            {batch.skipped.map((reason) => (
+              <div key={reason}>{note(reason)}</div>
+            ))}
+            {batch.ready.map((item) => (
+              <div key={item.digest}>
+                {note(
+                  item.name +
+                    " • " +
+                    item.current +
+                    " → " +
+                    item.version +
+                    "\n" +
+                    item.repo +
+                    " • " +
+                    item.tag +
+                    (item.preview ? " • Prerelease" : " • Stable") +
+                    "\n" +
+                    item.file +
+                    (item.verified
+                      ? " • SHA-256 matched"
+                      : " • No upstream checksum") +
+                    (item.root ? "\nRequests root access" : ""),
+                )}
+                {viewRepository(item.repo)}
+              </div>
+            ))}
+            {batch.ready.length > 0 &&
+              note(
+                "Updates may introduce new security or compatibility risks. " +
+                  risks +
+                  " Checksums do not prove safety.",
+              )}
+            {batch.ready.some((item) => item.preview) && note(previewWarning)}
+            {button("Cancel", back)}
+            {batch.ready.length > 0 &&
+              button("Confirm updates (" + batch.ready.length + ")", () =>
+                run("Opening Decky…", async () => {
+                  const install = native("batch");
+                  const requests = await rpc<InstallRequest[]>("update_all", {
+                    confirmed: true,
+                    digests: batch.ready.map((item) => item.digest),
+                  });
+                  setBatch(undefined);
+                  await submit(install, [requests], requests);
+                  setMessage(
+                    "Confirm in Decky. Check for updates again when installation finishes.",
+                  );
+                }),
+              )}
           </>
         ) : selfReview ? (
           <>
@@ -930,6 +1108,15 @@ function Panel() {
             {button("Check for updates", () =>
               run("Refreshing…", () => refresh(true)),
             )}
+            {pending.length > 0 &&
+              button(
+                "Update all",
+                reviewAll,
+                pending.length +
+                  " plugin update" +
+                  (pending.length === 1 ? "" : "s") +
+                  " • Review before installing",
+              )}
             {prefs &&
               note(
                 prefs.last

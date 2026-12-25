@@ -5,12 +5,13 @@ const states = [];
 let cursor, mounted = false, nativeCall;
 const jsx = (type, props) => ({type, props});
 globalThis.SP_JSX = {jsx, jsxs:jsx, Fragment:"fragment"};
-globalThis.DFL = new Proxy({}, {get:(_,key)=>key});
+import {afterPatch} from "../node_modules/@decky/ui/dist/utils/patcher.js";
+globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="afterPatch"?afterPatch:key});
 globalThis.SP_REACT = {
   useState(initial) {
     const i = cursor++;
     if (!(i in states)) states[i] = initial;
-    return [states[i], value => states[i] = value];
+    return [states[i], value => states[i] = typeof value==="function"?value(states[i]):value];
   },
   useEffect(fn) { if (!mounted) { mounted = true; fn(); } }
 };
@@ -29,6 +30,9 @@ const replies = {
 };
 let poll, cleared=false, queued=[], acknowledged=[];
 const notices=[];
+const settlements=[];
+const cache={count:2,size:1024,protected:0,policy:{install:true,update:true,cancel:true,backup:false}};
+let promptHandler,complete;
 const settings={hours:6,notify:true,last:1700000000,retry:0};
 globalThis.window = {
   setInterval(fn,ms) { assert.equal(ms,60000); poll=fn; return 99; },
@@ -37,6 +41,10 @@ globalThis.window = {
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
+        if(action==="downloads"){Object.assign(cache.policy,args);return {value:cache};}
+        if(action==="clear_cache"){cache.count=0;return {value:cache};}
+        if(action==="settle"){settlements.push(args);return {value:true};}
+        if(action==="abandon")return {value:true};
         if(action==="preferences") return {value:Object.assign(settings,args)};
         if(action==="ack") { acknowledged=args.keys; return {value:true}; }
         if(action==="scan") {
@@ -52,7 +60,15 @@ globalThis.window = {
       }};
     }
   },
-  DeckyBackend:{callable:route=>async(...data)=>{nativeCall=[route,...data];}}
+  DeckyBackend:{
+    addEventListener:(_,fn)=>promptHandler=fn,
+    removeEventListener:()=>promptHandler=undefined,
+    call:()=>new Promise(resolve=>complete=resolve),
+    callable:route=>async(...data)=>{
+      nativeCall=[route,...data];
+      if (route==="utilities/install_plugin") promptHandler(data[1],data[2],"request1",data[3]);
+    }
+  }
 };
 const plugin = (await import("../dist/index.js")).default();
 function render() {
@@ -93,6 +109,16 @@ queued=[];
 render();
 await tick();
 assert.ok(JSON.stringify(render()).includes("Last successful check"));
+await click("Download settings");
+await click("Keep previous version • Off");
+assert.ok(cache.policy.backup);
+await click("Clear download cache");
+await click("Keep downloads");
+assert.equal(cache.count,2);
+await click("Clear download cache");
+await click("Confirm clear cache");
+assert.equal(cache.count,0);
+await click("Hide download settings");
 await click("Update settings");
 await click("Every 6 hours");
 assert.equal(settings.hours,12);
@@ -110,6 +136,16 @@ assert.ok(JSON.stringify(render()).includes("Prerelease"));
 assert.equal(nativeCall,undefined);
 await click("Update GitDeck");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...selfArgs]);
+assert.equal(settlements.length,0);
+window.DeckyBackend.call("utilities/cancel_plugin_install","other");
+complete();
+await tick();
+assert.equal(settlements.length,0);
+window.DeckyBackend.call("utilities/cancel_plugin_install","request1");
+assert.equal(settlements.length,0);
+complete();
+await tick();
+assert.deepEqual(settlements.pop(),{digest:"hash",outcome:"cancel"});
 nativeCall=undefined;
 replies.self_check={version:"0.1.4",status:"Current"};
 await click("Use stable only");
@@ -138,6 +174,13 @@ assertDisclaimerBefore("Review replacement in Decky");
 assert.equal(nativeCall,undefined);
 await click("Review replacement in Decky");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...args]);
+window.DeckyBackend.call("utilities/confirm_plugin_install","request1");
+await tick();
+assert.equal(settlements.length,0);
+complete();
+await tick();
+assert.deepEqual(settlements.pop(),{digest:"hash",outcome:"confirmed"});
+assert.equal(promptHandler,undefined);
 nativeCall=undefined;
 await click("Uninstall…");
 assertDisclaimerBefore("Confirm uninstall");

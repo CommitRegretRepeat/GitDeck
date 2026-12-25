@@ -117,7 +117,7 @@ def fetch(url, limit=4 * 1024**2):
     api = url.startswith(API + "/")
     if api and time.time() < _retry_at:
         raise limited()
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.7"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.1.8"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -284,12 +284,165 @@ class Plugin:
         except (OSError, ValueError, AttributeError):
             pass
         self.pending = set()
+        self.download_options = self.state.with_name("downloads.json")
+        self.policy = dict(install=True, update=True, cancel=True, backup=False)
+        try:
+            options = json.loads(self.download_options.read_text())
+            for key in self.policy:
+                if type(options.get(key)) is bool:
+                    self.policy[key] = options[key]
+        except (ValueError, OSError, AttributeError):
+            pass
+        self.backups = self.cache / "backups"
+        self.active = {}
+        self.interrupted = set()
+        self._resume()
         self._clean()
 
-    def _clean(self):
+    def _archives(self):
         for path in self.cache.glob("gitdeck-*.zip"):
-            if path.lstat().st_mtime < time.time() - 86400:
-                path.unlink()
+            match = re.fullmatch(r"gitdeck-([a-f0-9]{64})[.]zip", path.name)
+            if match and stat.S_ISREG(path.lstat().st_mode):
+                yield match[1], path
+
+    def _cache_info(self):
+        files = list(self._archives())
+        return dict(policy=self.policy.copy(), count=len(files),
+                    size=sum(p.lstat().st_size for _, p in files),
+                    protected=sum(d in self.active for d, _ in files))
+
+    def _discard(self, digest):
+        if not re.fullmatch(r"[a-f0-9]{64}", digest) or digest in self.active:
+            return
+        path = self.cache / f"gitdeck-{digest}.zip"
+        if path.exists() and stat.S_ISREG(path.lstat().st_mode):
+            path.unlink()
+        self.staged.pop(digest, None)
+
+    def _clean(self, clear=False):
+        for digest in list(self.interrupted):
+            if self.active[digest]["started"] < time.time() - 86400:
+                self._finish(digest, "unknown")
+        for digest, path in self._archives():
+            if digest in self.active:
+                continue
+            if clear or path.lstat().st_mtime < time.time() - 86400:
+                self._discard(digest)
+
+    def _snapshot(self, folder, digest):
+        # Capture plugin files only. Decky stores settings and runtime data elsewhere.
+        source = self.base / folder
+        if source.is_symlink() or not source.is_dir() or self.backups.is_symlink():
+            raise ValueError("Cannot back up this plugin directory.")
+        raw = io.BytesIO()
+        total = 0
+        with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as archive:
+            for file in source.rglob("*"):
+                if "__pycache__" in file.parts:
+                    continue
+                mode = file.lstat().st_mode
+                if stat.S_ISDIR(mode):
+                    continue
+                if not stat.S_ISREG(mode):
+                    raise ValueError("Backup refused a link or special file.")
+                total += file.lstat().st_size
+                if total > 256 * 1024**2 or len(archive.filelist) >= 4096:
+                    raise ValueError("Previous version exceeds backup limits.")
+                archive.write(file, file.relative_to(self.base))
+                if raw.tell() > LIMIT:
+                    raise ValueError("Backup exceeds 64 MiB.")
+        data = raw.getvalue()
+        if len(data) > LIMIT:
+            raise ValueError("Backup exceeds 64 MiB.")
+        old = json.loads((source / "package.json").read_text())["version"]
+        inspect_zip(data, self_version=old if folder == "GitDeck" else None)
+        self.backups.mkdir(mode=0o700, exist_ok=True)
+        save(self.backups / f"{digest}.pending", data)
+
+    def _reserve(self, digest, info):
+        if any(t["folder"] == info["folder"] for t in self.active.values()):
+            raise ValueError("Finish the pending Decky prompt for this plugin first.")
+        kind = "update" if info["current"] else "install"
+        record = dict(folder=info["folder"], name=info["name"], version=info["version"],
+                      kind=kind, started=time.time(), backup=kind=="update" and self.policy["backup"])
+        if record["backup"]:
+            self._snapshot(record["folder"], digest)
+        save(self.cache / f"gitdeck-{digest}.pending", json.dumps(record).encode())
+        self.active[digest] = record
+
+    def _matches(self, digest, record):
+        # Never treat a version string or a successful RPC alone as proof of installation.
+        try:
+            path = self.cache / f"gitdeck-{digest}.zip"
+            if path.is_symlink() or path.stat().st_size > LIMIT:
+                return False
+            data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                return False
+            info = inspect_zip(data, self_version=record["version"] if record["name"]=="GitDeck" else None)
+            if any(info[k] != record[k] for k in ("folder","name","version")):
+                return False
+            root = self.base / info["folder"]
+            if root.is_symlink():
+                return False
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                for item in archive.infolist():
+                    if item.is_dir():
+                        continue
+                    file = self.base / item.filename
+                    if (file.is_symlink() or not file.resolve().is_relative_to(root.resolve())
+                            or not file.is_file() or file.stat().st_size != item.file_size):
+                        return False
+                    with file.open("rb") as disk, archive.open(item) as zipped:
+                        while chunk := zipped.read(65536):
+                            if disk.read(len(chunk)) != chunk:
+                                return False
+            return True
+        except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile):
+            return False
+
+    def _finish(self, digest, outcome):
+        record = self.active.get(digest)
+        if not record:
+            return False
+        success = outcome == "confirmed" and self._matches(digest, record)
+        if record["backup"] and not self.backups.is_symlink():
+            candidate = self.backups / f"{digest}.pending"
+            if candidate.exists():
+                if outcome == "cancel":
+                    candidate.unlink()
+                else:
+                    suffix = "previous" if success else "recovery"
+                    candidate.replace(self.backups / (record["folder"] + "-" + suffix + ".zip"))
+        (self.cache / f"gitdeck-{digest}.pending").unlink(missing_ok=True)
+        self.interrupted.discard(digest)
+        del self.active[digest]
+        if ((success and self.policy[record["kind"]])
+                or (outcome == "cancel" and self.policy["cancel"])):
+            self._discard(digest)
+        return success
+
+    def _resume(self):
+        # A self-update replaces the running backend before its confirmation returns.
+        for marker in self.cache.glob("gitdeck-*.pending"):
+            match = re.fullmatch(r"gitdeck-([a-f0-9]{64})[.]pending", marker.name)
+            if not match or not stat.S_ISREG(marker.lstat().st_mode):
+                continue
+            digest = match[1]
+            try:
+                record = json.loads(marker.read_text())
+                if (not valid_name(record["folder"]) or record["kind"] not in ("install","update")
+                        or not all(k in record for k in ("name","version","backup","started"))):
+                    continue
+                if not isinstance(record["started"], (int, float)):
+                    continue
+                self.active[digest] = record
+                if self._matches(digest, record):
+                    self._finish(digest, "confirmed")
+                else:
+                    self.interrupted.add(digest)
+            except (TypeError, KeyError, ValueError, OSError):
+                continue
 
     def _inventory(self):
         rows = []
@@ -354,7 +507,9 @@ class Plugin:
     def _stage(self, data, digest):
         self._clean()
         path = self.cache / ("gitdeck-" + digest + ".zip")
-        if sum(p.stat().st_size for p in self.cache.glob("gitdeck-*.zip") if p != path) + len(data) > 256 * 1024**2:
+        if digest in self.active:
+            raise ValueError("This package is still in use by Decky.")
+        if sum(p.lstat().st_size for d, p in self._archives() if d != digest) + len(data) > 256 * 1024**2:
             raise ValueError("Staging area full. Packages expire after 24 hours.")
         save(path, data)
         return path
@@ -417,8 +572,9 @@ class Plugin:
         if len(data) != asset["size"] or "sha256:" + digest != asset["digest"]:
             raise ValueError("GitDeck download size or checksum mismatch.")
         version = result["tag"].removeprefix("v")
-        inspect_zip(data, self_version=version)
+        info = inspect_zip(data, self_version=version)
         path = self._stage(data, digest)
+        self._reserve(digest, dict(info, current=result["version"]))
         # Loader reads the staged ZIP before it unloads this plugin.
         return ["file://" + str(path), "GitDeck", version, digest, 2]
 
@@ -467,6 +623,24 @@ class Plugin:
                     complete=complete, settings=self._preferences(**changes))
 
     def _dispatch(self, action, args):
+        if action == "downloads":
+            self._clean()
+            if args:
+                if any(k not in self.policy or type(v) is not bool for k,v in args.items()):
+                    raise ValueError("Invalid download setting.")
+                changed = {**self.policy, **args}
+                save(self.download_options, json.dumps(changed).encode())
+                self.policy = changed
+            return self._cache_info()
+        if action == "clear_cache":
+            self._clean(clear=True)
+            return self._cache_info()
+        if action == "abandon":
+            if self.policy["cancel"] and args["digest"] in self.staged:
+                self._discard(args["digest"])
+            return True
+        if action == "settle":
+            return self._finish(args["digest"], args["outcome"])
         if action == "preferences":
             if not args:
                 return self._preferences()
@@ -476,6 +650,8 @@ class Plugin:
                 raise ValueError("Invalid update settings.")
             return self._preferences(hours=hours, notify=notify)
         if action == "scan":
+            if args.get("scheduled"):
+                self._clean()
             return self._scan(args.get("scheduled", False), args.get("force", False))
         if action == "ack":
             keys = [k for k in args["keys"] if k in self.pending]
@@ -532,8 +708,14 @@ class Plugin:
                 raise ValueError("Staged package has changed.")
             if row and row["repo"] and row["repo"].lower() != info["repo"].lower():
                 raise ValueError("Source changed. Review again.")
+            if action == "install":
+                self._reserve(info["digest"], info)
             self.links[info["name"]] = info["repo"]
             save(self.state, json.dumps(self.links).encode())
+            if action == "link":
+                if self.policy["cancel"]:
+                    self._discard(info["digest"])
+                return True
             kind = {"Current": 1, "Ahead": 3, "Update available": 2}.get(
                 status(info["current"], info["version"]), 4) if row else 0
             return ["file://" + str(path), info["name"], info["version"], info["digest"], kind]

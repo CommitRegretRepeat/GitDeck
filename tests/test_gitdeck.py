@@ -106,7 +106,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await p._main()
         result=await p.request("check",{})
         self.assertEqual(result["value"][0]["status"],"Update available")
-        self.assertEqual(self.plugin._dispatch("install",info)[-1],2)
+        self.assertEqual(self.plugin._dispatch("install",self.prepare())[-1],2)
         self.plugin._dispatch("unlink",info)
         self.assertFalse(self.plugin._inventory()[0]["repo"])
 
@@ -329,3 +329,113 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main,"_retry_at",main.time.time()+300), patch.object(main,"fetch") as get:
             self.assertIsNone(self.plugin._scan(True, False))
             get.assert_not_called()
+
+    def handoff(self):
+        info = self.prepare()
+        args = self.plugin._dispatch("install", info)
+        return info["digest"], Path(args[0][7:])
+
+    def test_cache_only_deletes_owned_regular_files(self):
+        self.prepare()
+        arbitrary = self.base / "gitdeck-other.zip"
+        arbitrary.write_bytes(b"not a cache entry")
+        link = self.base / ("gitdeck-" + "a"*64 + ".zip")
+        link.symlink_to(arbitrary)
+        self.assertEqual(self.plugin._cache_info()["size"],len(self.data))
+        self.assertEqual(self.plugin._dispatch("clear_cache",{})["count"],0)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(arbitrary.exists())
+
+    def test_open_prompt_protected_from_clear_and_expiry(self):
+        digest, path = self.handoff()
+        self.plugin._dispatch("abandon", {"digest":digest})
+        with patch.object(main.time,"time",return_value=main.time.time()+90000):
+            self.plugin._clean()
+        self.assertEqual(self.plugin._dispatch("clear_cache",{})["protected"],1)
+        self.assertTrue(path.exists())
+        with self.assertRaises(ValueError):
+            self.prepare()
+        self.plugin._finish(digest,"cancel")
+        self.assertFalse(path.exists())
+
+    def test_install_verified_cleanup(self):
+        digest,path = self.handoff()
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(self.base)
+        self.assertTrue(self.plugin._finish(digest,"confirmed"))
+        self.assertFalse(path.exists())
+        self.assertTrue((self.base/"Demo/dist/index.js").exists())
+        self.assertEqual(self.plugin.links["Demo"],"o/r")
+
+    def test_incomplete_install_keeps_zip(self):
+        digest,path = self.handoff()
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(self.base)
+        (self.base/"Demo/dist/index.js").write_bytes(b"wrong")
+        self.assertFalse(self.plugin._finish(digest,"confirmed"))
+        self.assertTrue(path.exists())
+        self.assertEqual(self.plugin._cache_info()["protected"],0)
+
+    def test_preview_cancel_removes_zip(self):
+        info = self.prepare()
+        self.plugin._dispatch("abandon",info)
+        self.assertEqual(self.plugin._cache_info()["count"],0)
+
+    async def test_policy_persists_and_disabled_cleanup_expires(self):
+        self.plugin._dispatch("downloads",dict(install=False,cancel=False))
+        self.plugin=main.Plugin()
+        await self.plugin._main()
+        digest,path=self.handoff()
+        self.plugin._finish(digest,"cancel")
+        self.assertTrue(path.exists())
+        digest,path=self.handoff()
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(self.base)
+        self.assertTrue(self.plugin._finish(digest,"confirmed"))
+        self.assertTrue(path.exists())
+        with patch.object(main.time,"time",return_value=main.time.time()+90000):
+            self.plugin._clean()
+        self.assertFalse(path.exists())
+
+    def test_rollback_is_separate_and_cancel_preserves_previous(self):
+        with zipfile.ZipFile(io.BytesIO(package())) as archive:
+            archive.extractall(self.base)
+        version_file = self.base/"Demo/package.json"
+        version_file.write_text('{"version":"1.9.0"}')
+        self.plugin._dispatch("downloads",dict(backup=True))
+        digest,path = self.handoff()
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(self.base)
+        self.assertTrue(self.plugin._finish(digest,"confirmed"))
+        self.assertFalse(path.exists())
+        previous = self.base/"backups/Demo-previous.zip"
+        with zipfile.ZipFile(previous) as archive:
+            self.assertEqual(json.loads(archive.read("Demo/package.json"))["version"],"1.9.0")
+        saved=previous.read_bytes()
+        digest,path=self.handoff()
+        self.plugin._finish(digest,"cancel")
+        self.plugin._clean(clear=True)
+        self.assertEqual(previous.read_bytes(),saved)
+
+    async def test_self_update_cleanup_on_restart(self):
+        args=self.own_release()
+        self.plugin._self_check()
+        path=Path(self.plugin._self_install(args)[0][7:])
+        self.assertTrue(path.exists())
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(self.base)
+        fresh=main.Plugin()
+        await fresh._main()
+        self.assertFalse(path.exists())
+        self.assertEqual(fresh.active,{})
+
+    async def test_pending_after_restart_and_stale_recovery(self):
+        digest,path=self.handoff()
+        fresh=main.Plugin()
+        await fresh._main()
+        self.assertIn(digest,fresh.active)
+        fresh._clean(clear=True)
+        self.assertTrue(path.exists())
+        with patch.object(main.time,"time",return_value=main.time.time()+90000):
+            await fresh._main()
+        self.assertFalse(path.exists())

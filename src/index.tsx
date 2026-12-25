@@ -1,5 +1,6 @@
 import { callable, definePlugin, toaster } from "@decky/api";
 import {
+  afterPatch,
   ButtonItem,
   PanelSection,
   PanelSectionRow,
@@ -94,6 +95,7 @@ function startScheduler() {
   return () => {
     stopped = true;
     window.clearInterval(timer);
+    stopObserving();
     subscribers.clear();
   };
 }
@@ -112,7 +114,91 @@ function native(action: "install" | "uninstall") {
   return backend.callable("utilities/" + action + "_plugin");
 }
 
+type Cleanup = "install" | "update" | "cancel" | "backup";
+type Cache = { size: number; count: number; protected: number; policy: Record<Cleanup, boolean> };
+type PromptListener = (name: string, version: string, id: string, digest: string) => void;
+type Router = {
+  call: (...args: unknown[]) => Promise<unknown>;
+  addEventListener: (event: string, listener: PromptListener) => void;
+  removeEventListener: (event: string, listener: PromptListener) => void;
+};
+
+const prompts = new Map<string, string>();
+const waiting = new Map<string, unknown[]>();
+const cacheListeners = new Set<() => void>();
+let detach: (() => void) | undefined;
+function stopObserving() {
+  waiting.clear();
+  prompts.clear();
+  const remove = detach;
+  detach = undefined;
+  remove?.();
+}
+
+function observeInstall(args: unknown[]) {
+  const backend = (window as unknown as { DeckyBackend?: Router }).DeckyBackend;
+  if (!backend?.addEventListener || !backend.call || !backend.removeEventListener) return;
+  waiting.set(String(args[3]), args);
+  if (detach) return;
+  const event = "loader/add_plugin_install_prompt";
+  const prompt: PromptListener = (name, version, id, digest) => {
+    const request = waiting.get(digest);
+    if (request && request[1] === name && request[2] === version) {
+      waiting.delete(digest);
+      prompts.set(id, digest);
+    }
+  };
+  // Decky dispatches a prompt before it consumes the ZIP. Observe only the
+  // matching modal's resolved call and always return Decky's original promise.
+  const patch = afterPatch(backend, "call", ([route, id], result) => {
+    const digest = prompts.get(id);
+    const cancel = route === "utilities/cancel_plugin_install";
+    if (digest && (cancel || route === "utilities/confirm_plugin_install")) {
+      prompts.delete(id);
+      void Promise.resolve(result).then(
+        () => rpc("settle", { digest, outcome: cancel ? "cancel" : "confirmed" }),
+        () => rpc("settle", { digest, outcome: "unknown" }),
+      ).then(() => cacheListeners.forEach(fn => fn()))
+        .catch(error => console.warn("GitDeck cleanup deferred", error));
+      if (!prompts.size && !waiting.size) queueMicrotask(() => {
+        if (!prompts.size && !waiting.size) stopObserving();
+      });
+    }
+    return result;
+  });
+  detach = () => {
+    backend.removeEventListener(event, prompt);
+    patch.unpatch();
+  };
+  backend.addEventListener(event, prompt);
+}
+
+async function submit(install: (...args: unknown[]) => Promise<void>, args: unknown[]) {
+  try { observeInstall(args); }
+  catch (error) { console.warn("GitDeck will reconcile downloads on restart", error); }
+  try {
+    await install(...args);
+  } catch (error) {
+    // A transport failure does not prove that Loader discarded its request.
+    waiting.delete(String(args[3]));
+    if (!prompts.size && !waiting.size) stopObserving();
+    throw error;
+  }
+}
+
 function Panel() {
+  const [cache, setCache] = useState<Cache>();
+  const [confirmClear, setConfirmClear] = useState(false);
+  function updateCache() {
+    void rpc<Cache>("downloads").then(next => setCache(current => current ? next : current)).catch(console.warn);
+  }
+  function cacheToggle(key: Cleanup, label: string) {
+    if (!cache) return null;
+    return button(label + (cache.policy[key] ? " • On" : " • Off"), () =>
+      run("Saving…", async () => {
+        setCache(await rpc<Cache>("downloads", { [key]: !cache.policy[key] }));
+      }));
+  }
   const [prefs, setPrefs] = useState<Preferences>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [partial, setPartial] = useState(false);
@@ -179,9 +265,15 @@ function Panel() {
   }
   useEffect(() => {
     subscribers.add(applyScan);
+    cacheListeners.add(updateCache);
     void run("Checking installed versions…", () => refresh());
-    return () => { subscribers.delete(applyScan); };
+    return () => { subscribers.delete(applyScan); cacheListeners.delete(updateCache); };
   }, []);
+  useEffect(() => {
+    if (!preview) return;
+    const digest = preview.digest;
+    return () => { void rpc("abandon", { digest }).catch(console.warn); };
+  }, [preview?.digest]);
   async function prepare(rel: Release, asset: Asset, expected: string) {
     setPreview(
       await rpc<Preview>("prepare", { repo: rel.repo, id: asset.id, expected }),
@@ -268,7 +360,13 @@ function Panel() {
                 : "GitHub releases"
         }
       >
-        {detail && button("Back to GitDeck", home)}
+        {detail && button("Back to GitDeck", () => {
+          if (!preview) return home();
+          void run("Closing preview…", async () => {
+            await rpc("abandon", {digest: preview.digest});
+            home();
+          });
+        })}
         {(busy || message) && note(busy || message)}
         {preview ? (
           <>
@@ -313,7 +411,7 @@ function Panel() {
                   const args = await rpc<unknown[]>("install", {
                     digest: preview.digest,
                   });
-                  await install(...args);
+                  await submit(install, args);
                   home();
                   setMessage(
                     "After Decky finishes, check versions below to verify installation.",
@@ -441,6 +539,30 @@ function Panel() {
               )}
             </>}
           </PanelSection>}
+          <PanelSection title="Downloads">
+            {button(cache ? "Hide download settings" : "Download settings", () => {
+              setConfirmClear(false);
+              if (cache) setCache(undefined);
+              else void run("Reading cache…", async () => setCache(await rpc<Cache>("downloads")));
+            })}
+            {cache && <>
+              {note(cache.count + " ZIPs • " + (cache.size / 1048576).toFixed(2) +
+                " MiB / 256 MiB" + (cache.protected ? "\n" + cache.protected + " pending • Protected" : ""))}
+              {cacheToggle("install", "Delete after install")}
+              {cacheToggle("update", "Delete after update")}
+              {cacheToggle("cancel", "Delete on cancel")}
+              {note("Unused ZIPs expire after 24 hours. Clearing skips pending installs and backups.")}
+              {confirmClear ? <>
+                {button("Keep downloads", () => setConfirmClear(false))}
+                {button("Confirm clear cache", () => run("Clearing…", async () => {
+                  setCache(await rpc<Cache>("clear_cache"));
+                  setConfirmClear(false);
+                }))}
+              </> : button("Clear download cache", () => setConfirmClear(true))}
+              {cacheToggle("backup", "Keep previous version")}
+              {note("Saves one previous plugin ZIP per plugin in data/GitDeck/backups. Settings and game files are excluded. Restore manually through Decky.")}
+            </>}
+          </PanelSection>
           {own && (
             <PanelSection title={"GitDeck " + own.version}>
               {note(channel === "preview" ? "Update channel • Stable + prereleases" : "Update channel • Stable only")}
@@ -457,7 +579,7 @@ function Panel() {
                 {button("Update GitDeck", () => run("Verifying GitDeck…", async () => {
                   const install = native("install");
                   const args = await rpc<unknown[]>("self_install", {tag:own.tag,digest:own.asset?.digest});
-                  await install(...args);
+                  await submit(install, args);
                   setMessage("Confirm in Decky. Reopen GitDeck after it reloads to verify the version.");
                 }))}
               </>}

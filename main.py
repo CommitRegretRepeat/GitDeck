@@ -134,7 +134,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.3.10"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.0"})
     try:
         https = urllib.request.HTTPSHandler(context=github_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -201,7 +201,12 @@ def release_files(repo, data):
         if item["name"].lower().endswith(".zip") and item["state"] == "uploaded":
             files.append(dict(id=item["id"], file=item["name"], size=item["size"],
                               url=item["browser_download_url"], digest=item.get("digest")))
-    return dict(repo=repo, tag=data["tag_name"], files=files)
+    body = data.get("body")
+    notes = body.strip() if isinstance(body, str) else ""
+    # Keep the Quick Access panel compact, especially for Update all.
+    if len(notes) > 600:
+        notes = notes[:600].rstrip() + "…"
+    return dict(repo=repo, tag=data["tag_name"], files=files, notes=notes)
 
 
 def version_key(tag):
@@ -565,7 +570,7 @@ class Plugin:
             raise ValueError("Unlink the previous repository first.")
         self._stage(data, digest)
         info.update(repo=repo, preview=rel.get("preview", False), digest=digest, verified=bool(asset["digest"]), tag=rel["tag"],
-                    current=row["version"] if row else "", file=asset["file"])
+                    current=row["version"] if row else "", file=asset["file"], notes=rel.get("notes", ""))
         self.staged[digest] = info
         return info
 
@@ -620,6 +625,7 @@ class Plugin:
                     result["status"] = "Nonstandard install folder. Update manually."
                 else:
                     result["asset"] = matches[0]
+                    result["notes"] = rel.get("notes", "")
         self.self_result = (now, result)
         return result
 

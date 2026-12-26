@@ -37,13 +37,13 @@ const args = ["file:///test.zip", "Demo", "2", "hash", 2];
 const selfArgs = ["file:///gitdeck.zip", "GitDeck", "0.1.4", "hash", 2];
 const replies = {
   self_channel:"stable",
-  self_check: {version:"0.1.3",status:"Update available",tag:"v0.1.4",asset:{digest:"sha256:hash"}},
+  self_check: {notes:"New reader controls",version:"0.1.3",status:"Update available",tag:"v0.1.4",asset:{digest:"sha256:hash"}},
   self_install: selfArgs,
   inventory: [{name:"Demo",version:"1",repo}],
   check: [{name:"Demo",version:"1",repo,tag:"v2",status:"Update available"},
     {name:"Second",version:"2",repo:"Second/Plugin",tag:"v2",status:"Current"}],
   release: {repo,tag:"v2",files:[{id:1,file:"Demo.zip",size:10}]},
-  prepare: {repo,name:"Demo",version:"2",current:"1",digest:"hash"},
+  prepare: {repo,tag:"v2",notes:"## Changes\n- **Fixed** scrolling",name:"Demo",version:"2",current:"1",digest:"hash"},
   install: args, search:[repo]
 };
 let poll, cleared=false, queued=[], acknowledged=[];
@@ -70,7 +70,7 @@ globalThis.window = {
         if(["install","self_install"].includes(action)) assert.equal(args.confirmed,true);
         if(action==="prepare_update"){
           if(args.name==="Ambiguous")return {error:"Select a ZIP individually."};
-          return {value:{...replies.prepare,name:args.name,digest:args.name}};
+          return {value:{...replies.prepare,notes:args.name==="Extra"?"":"Demo changes",name:args.name,digest:args.name}};
         }
         if(action==="update_all"){
           assert.equal(args.confirmed,true);
@@ -284,6 +284,8 @@ await click("Check for updates");
 await click("Update all");
 assert.ok(JSON.stringify(render()).includes("Select a ZIP individually."));
 assert.ok(buttons().includes("Confirm updates (2)"));
+assert.ok(JSON.stringify(render()).includes("Demo changes"));
+assert.ok(JSON.stringify(render()).includes("No release notes provided."));
 await click("Cancel");
 assert.equal(nativeCall,undefined);
 for (const outcome of ["cancel","confirmed"]){
@@ -303,6 +305,7 @@ for (const outcome of ["cancel","confirmed"]){
 replies.check.splice(2);
 await click("Check for updates");
 await click("Update GitDeck");
+assert.ok(JSON.stringify(render()).includes("New reader controls"));
 assert.equal(nativeCall,undefined);
 assert.ok(JSON.stringify(render()).includes("incomplete, experimental"));
 await click("Cancel");
@@ -342,8 +345,10 @@ await click("Demo");
 assertNoFooter();
 assert.equal(nativeCall,undefined);
 assert.ok(JSON.stringify(render()).includes("new security or compatibility risks"));
-await click("View Repository");
-assert.equal(external,"https://github.com/"+repo);
+assert.ok(JSON.stringify(render()).includes("• Fixed scrolling"));
+assert.ok(!buttons().includes("View Repository"));
+await click("View release on GitHub");
+assert.equal(external,"https://github.com/"+repo+"/releases/tag/v2");
 assert.equal(nativeCall,undefined);
 await click("Confirm replacement");
 assert.deepEqual(nativeCall,["utilities/install_plugin",...args]);
@@ -403,6 +408,8 @@ assertNoFooter();
 await click("Demo.zip");
 assertNoFooter();
 assert.ok(buttons().includes("Install Anyway"));
+assert.ok(buttons().includes("View Repository"));
+assert.ok(!buttons().includes("View release on GitHub"));
 assert.ok(JSON.stringify(render()).includes("Unverified third-party software"));
 await click("Cancel");
 assert.equal(nativeCall,undefined);

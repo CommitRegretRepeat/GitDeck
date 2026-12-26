@@ -22,6 +22,7 @@ const risks =
 declare const installedVersion: string;
 type Channel = "stable" | "preview";
 type SelfUpdate = {
+  notes?: string;
   preview?: boolean;
   version: string;
   status: string;
@@ -50,6 +51,7 @@ type Row = {
 type Asset = { id: number; file: string; size: number };
 type Release = { preview?: boolean; repo: string; tag: string; files: Asset[] };
 type Preview = Row & {
+  notes?: string;
   current: string;
   digest: string;
   root: boolean;
@@ -605,14 +607,39 @@ function Panel() {
       await refresh();
     });
   }
-  function viewRepository(repo: string) {
-    return button("View Repository", () => {
+  function githubLink(label: string, path: string) {
+    const url = "https://github.com/" + path;
+    return button(label, () => {
       try {
-        Navigation.NavigateToExternalWeb("https://github.com/" + repo);
+        Navigation.NavigateToExternalWeb(url);
       } catch {
-        setMessage("Open https://github.com/" + repo);
+        setMessage("Open " + url);
       }
     });
+  }
+  function changelog(repo: string, tag?: string, notes?: string) {
+    // Show publisher text only. Never render HTML or follow links in the body.
+    const text = notes
+      ?.replace(/^#{1,6} +/gm, "")
+      .replace(/^[-*] +/gm, "• ")
+      .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+      .trim();
+    return (
+      <>
+        <PanelSectionRow>
+          <div style={{ fontSize: 14, overflowWrap: "anywhere" }}>
+            <strong>Changelog</strong>
+            <div style={{ whiteSpace: "pre-line", lineHeight: 1.45, marginTop: 4 }}>
+              {text || "No release notes provided."}
+            </div>
+          </div>
+        </PanelSectionRow>
+        {githubLink(
+          "View release on GitHub",
+          repo + "/releases" + (tag ? "/tag/" + encodeURIComponent(tag) : ""),
+        )}
+      </>
+    );
   }
   const title =
     consent !== "accepted"
@@ -761,7 +788,7 @@ function Panel() {
                       : " • No upstream checksum") +
                     (item.root ? "\nRequests root access" : ""),
                 )}
-                {viewRepository(item.repo)}
+                {changelog(item.repo, item.tag, item.notes)}
               </div>
             ))}
             {batch.ready.length > 0 &&
@@ -797,11 +824,11 @@ function Panel() {
                 selfReview.tag +
                 (selfReview.preview ? " • Prerelease" : " • Stable"),
             )}
+            {changelog("CommitRegretRepeat/GitDeck", selfReview.tag, selfReview.notes)}
             {note(
               "Updating GitDeck replaces its code and can introduce security or compatibility problems. Back up your settings first.",
             )}
             {selfReview.preview && note(previewWarning)}
-            {viewRepository("CommitRegretRepeat/GitDeck")}
             {button("Cancel", back)}
             {button("Confirm GitDeck update", () =>
               run("Verifying GitDeck…", async () => {
@@ -825,18 +852,29 @@ function Panel() {
           <>
             {preview ? (
               <>
-                {note(
-                  (preview.preview ? "Prerelease • " : "Stable • ") +
-                    preview.name +
-                    "\n" +
-                    "Owner • " +
-                    preview.repo.split("/")[0] +
-                    "\n" +
-                    preview.repo +
-                    " • " +
-                    preview.tag +
-                    "\n" +
-                    preview.file,
+                {preview.current && linked.some((row) => row.name === preview.name) ? (
+                  <>
+                    {note(
+                      preview.name + " • " + preview.tag +
+                        (preview.preview ? " • Prerelease" : " • Stable") +
+                        "\n" + preview.repo + " • " + preview.file,
+                    )}
+                    {changelog(preview.repo, preview.tag, preview.notes)}
+                  </>
+                ) : (
+                  <>
+                    {note(
+                      (preview.preview ? "Prerelease • " : "Stable • ") +
+                        preview.name + "\nOwner • " + preview.repo.split("/")[0] +
+                        "\n" + preview.repo + " • " + preview.tag + "\n" + preview.file,
+                    )}
+                    {note(
+                      "Unverified third-party software. " +
+                        risks +
+                        " A matching checksum does not prove safety.",
+                    )}
+                    {githubLink("View Repository", preview.repo)}
+                  </>
                 )}
                 {note(
                   (preview.current ? preview.current + " → " : "Version ") +
@@ -847,17 +885,11 @@ function Panel() {
                       : "No upstream checksum") +
                     (preview.root ? "\nRequests root access" : ""),
                 )}
-                {note(
-                  "Unverified third-party software. " +
-                    risks +
-                    " A matching checksum does not prove safety.",
-                )}
                 {preview.current &&
                   note(
                     "Replacing this plugin may introduce new security or compatibility risks and change its data, even if you trusted the previous release.",
                   )}
                 {preview.preview && note(previewWarning)}
-                {viewRepository(preview.repo)}
                 {button("Cancel", back)}
                 {preview.current &&
                   !linked.some((r) => r.name === preview.name) &&

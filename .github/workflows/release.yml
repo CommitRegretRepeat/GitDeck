@@ -52,3 +52,6 @@ jobs:
           gh release download "$TAG" --pattern "GitDeck-$TAG.zip" --dir "$RUNNER_TEMP/check"
           cmp "$zip" "$RUNNER_TEMP/check/GitDeck-$TAG.zip"
           sha256sum "$zip" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f releases/stable.txt && "$TAG" == "$(cat releases/stable.txt)" ]]; then
+            gh release edit "$TAG" --prerelease=false --latest
+          fi

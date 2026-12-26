@@ -560,6 +560,12 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         fresh._dispatch("unlink",choice)
         self.assertEqual(fresh._inventory()[0]["channel"],"stable")
 
+    def test_release_notes(self):
+        for body in (None, "  ", 123):
+            self.assertEqual(main.release_files("o/r", dict(tag_name="v1", assets=[], body=body))["notes"], "")
+        notes = main.release_files("o/r", dict(tag_name="v1", assets=[], body="x"*601))["notes"]
+        self.assertEqual(notes, "x"*600 + "…")
+
     def test_channel_release_asset_and_background(self):
         self.install_fixture()
         self.init_link()
@@ -569,7 +575,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.data=package()
         self.asset.update(size=len(self.data),digest="sha256:"+hashlib.sha256(self.data).hexdigest())
         stable=dict(tag_name="v1.9.0",assets=[self.asset])
-        beta=dict(tag_name="v1.10.0-rc.1",prerelease=True,assets=[self.asset])
+        beta=dict(tag_name="v1.10.0-rc.1",prerelease=True,assets=[self.asset],body="Beta fixes")
         def response(url,*args):
             if url.endswith(".zip"):
                 return self.data
@@ -588,6 +594,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.plugin._release("o/r")["tag"],"v1.9.0")
             info=self.plugin._prepare("o/r",5,"Demo")
             self.assertTrue(info["preview"])
+            self.assertEqual(info["notes"], "Beta fixes")
             self.plugin._dispatch("plugin_preferences",dict(opts,channel="stable"))
             with self.assertRaises(ValueError):
                 self.plugin._dispatch("install",dict(info, confirmed=True))

@@ -265,7 +265,7 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
           </div>
         </div>
         <footer>
-          <span>Touch to scroll</span>
+          <span>D-pad or left stick to scroll</span>
           <button type="button" tabIndex={-1} onClick={closeModal}>
             <b>B</b> Back
           </button>

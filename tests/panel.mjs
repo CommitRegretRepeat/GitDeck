@@ -197,7 +197,7 @@ assertFooter();
 await click("Disclaimer & Terms");
 assertNoFooter();
 const region=render().find(n=>n.props.role==="region");
-assert.ok(render().some(n=>n.props.children==="Touch to scroll"));
+assert.ok(render().some(n=>n.props.children==="D-pad or left stick to scroll"));
 assert.equal(region.props.className,"gitdeck-document");
 assert.ok(render().some(n=>n.type==="ModalRoot" && n.props.bAllowFullSize));
 assert.ok(render().some(n=>n.type==="h2" && n.props.children==="Third-party software"));

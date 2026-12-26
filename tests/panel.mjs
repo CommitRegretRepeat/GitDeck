@@ -150,6 +150,14 @@ async function click(label) {
   button.props.onClick();
   await tick();
 }
+async function flipSwitch(label,checked){
+  const field=()=>render().find(n=>n.type==="ToggleField" && n.props.label===label)?.props;
+  assert.ok(field() && !field().disabled,label);
+  assert.equal(field().checked,!checked,label);
+  field().onChange(checked);
+  await tick();
+  assert.equal(field().checked,checked,label);
+}
 async function chooseOption(label,data){
   const menu=render().find(n=>n.type==="DropdownItem" && n.props.label===label);
   assert.ok(menu,label);
@@ -232,7 +240,13 @@ assertNoFooter();
 assert.equal(render().filter(n=>["ButtonItem","DropdownItem"].includes(n.type))[1].props.children,"Download settings");
 await click("Download settings");
 assertNoFooter();
-await click("Keep previous version • Off");
+for(const [key,label] of [["install","Delete after install"],["update","Delete after update"],["cancel","Delete on cancel"]]){
+  await flipSwitch(label,false);
+  assert.equal(cache.policy[key],false);
+  await flipSwitch(label,true);
+  assert.equal(cache.policy[key],true);
+}
+await flipSwitch("Keep previous version",true);
 assert.ok(cache.policy.backup);
 await click("Clear download cache");
 await click("Keep downloads");
@@ -247,7 +261,7 @@ await chooseOption("Background checks",12);
 assert.equal(settings.hours,12);
 await click("Test notification");
 assert.match(notices.pop().body,/Test notification/);
-await click("Notifications on");
+await flipSwitch("Notifications",false);
 assert.ok(!render().some(n=>n.props.children==="Test notification"));
 assert.equal(settings.notify,false);
 
@@ -360,9 +374,9 @@ assert.ok(!buttons().includes("Demo"));
 await chooseOption("Plugin update channel","preview");
 assert.equal(replies.check[1].channel,"preview");
 assert.equal(replies.self_channel,"stable");
-await click("Pause tracking");
+await flipSwitch("Track updates",false);
 assert.ok(replies.check[1].paused);
-await click("Resume tracking");
+await flipSwitch("Track updates",true);
 assert.ok(!replies.check[1].paused);
 render().find(n=>n.props.onCancel).props.onCancel({stopPropagation(){},preventDefault(){}});
 assert.deepEqual(buttons(),library);

@@ -1,9 +1,9 @@
-# GitDeck 0.3.9
+# GitDeck 0.3.10
 
 An experimental Decky plugin for finding GitHub release ZIPs and checking installed versions from Gaming Mode. The backend uses Python and Decky's bundled libraries. GitDeck requests no root flag.
 
 > [!IMPORTANT]
-> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.3.9.zip** for this version. Leave it zipped.
+> **Download the plugin from [Releases](https://github.com/CommitRegretRepeat/GitDeck/releases) → Assets.** Choose the file named **GitDeck-v0.3.10.zip** for this version. Leave it zipped.
 >
 > **Source code (zip)** and **Code → Download ZIP** omit the compiled interface. Installing either can cause a “Failed to fetch dynamically imported module” error. If that happens, install the packaged ZIP from Assets.
 
@@ -30,7 +30,7 @@ GitDeck keeps the acceptance flag, terms version, document checksum and UTC time
 
 ## Install and try
 
-1. Copy GitDeck-v0.3.9.zip to Downloads on your Deck. Leave the ZIP intact.
+1. Copy GitDeck-v0.3.10.zip to Downloads on your Deck. Leave the ZIP intact.
 2. In Decky settings, enable Developer Mode. Open Developer and choose Install from ZIP. Select the release ZIP and confirm.
 3. Open GitDeck in Quick Access, review and accept the terms if you agree, then select **Discover**. Search for MultiFrameGen or enter MWGIH/DeckyMultiFrameGen. A repository URL also works.
 4. Check the owner, plugin name, package version and root flag. Search results are unreviewed. Selecting a repository downloads its sole ZIP for inspection. If several ZIPs exist, select one.
@@ -45,7 +45,7 @@ Releases with several ZIPs need individual selection. Packages that fail validat
 
 ## Update GitDeck
 
-If v0.1.3 reports a certificate error, install GitDeck-v0.3.9.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
+If v0.1.3 reports a certificate error, install GitDeck-v0.3.10.zip manually through Decky's Install from ZIP. Keep the existing copy installed until Decky replaces it. This build adds Decky's bundled certifi roots to the default HTTPS trust store, with a system bundle fallback. Certificate and hostname verification remain mandatory. If the error persists, check the system clock and try another network before retrying.
 
 On v0.1.5 through v0.1.8, enable **Include prereleases** and choose **Check for updates**. On v0.2.0 and later, use **Settings → GitDeck update channel** and **Updates → Check for updates**. After acceptance, on opening the panel, GitDeck checks the selected release channel of CommitRegretRepeat/GitDeck, even with no other plugins tracked. Check for updates bypasses the 30-minute cache. A newer eligible release shows **Update GitDeck**. Select it, review the source and versions, choose **Confirm GitDeck update** and confirm in Decky. Reopen GitDeck to verify the installed version. Cancelling the prompt leaves the installed copy in place. Keep a backup of settings and a working ZIP for recovery.
 
@@ -76,7 +76,7 @@ Backups are separate under `~/homebrew/data/GitDeck/backups/`. Each verified rep
 
 Open **Settings → Background checks**. Choose Off or an interval of 1, 6, 12 or 24 hours from the dropdown. The default is six hours with notifications enabled. The first scheduled check runs about a minute after GitDeck loads. Decky must be running and the Deck awake. After sleep, the next timer tick checks whether a scan is due. GitDeck never wakes the device or installs anything automatically.
 
-**Notifications** controls silent Decky alerts separately. **Test notification** previews an alert without changing the history. Scheduled checks group new GitDeck and tracked plugin versions in one alert. GitDeck remembers the last 512 announced repository, plugin and tag combinations locally across restarts. Manual checks update the panel without sending alerts. Turning background checks off still allows panel and manual checks.
+The **Notifications** switch controls silent Decky alerts separately. **Test notification** previews an alert without changing the history. Scheduled checks group new GitDeck and tracked plugin versions in one alert. GitDeck remembers the last 512 announced repository, plugin and tag combinations locally across restarts. Manual checks update the panel without sending alerts. Turning background checks off still allows panel and manual checks.
 
 The count includes GitDeck and tracked plugins. The timestamp shows the last successful full check in local time. Offline or incomplete scans leave that timestamp unchanged. Searches and release checks follow separate GitHub quotas. Exhausting one leaves the other available. Secondary throttling can pause both. Repeated throttling without a supplied retry time uses increasing delays. **Check for updates** bypasses the normal cache but respects this pause.
 
@@ -86,7 +86,7 @@ Choose **Plugin Library → Link installed plugin** to add an existing copy. Mat
 
 Each plugin page has an independent **Plugin update channel**. Existing and new links default to **Stable only**. **Stable + prereleases** considers the highest supported semantic version among the latest 100 published entries, including stable releases. It skips drafts. Channel changes apply to View release, Updates and scheduled notifications. Returning to Stable only leaves the installed copy in place.
 
-**Pause tracking** keeps the plugin in Plugin Library and allows manual release inspection. **Resume tracking** restores update checks. **Unlink repository** forgets the association and channel while leaving the plugin installed. **Uninstall** requires confirmation.
+Turn **Track updates** off to pause checks while keeping the plugin in Plugin Library. You can still view releases manually. Turn the switch back on to resume checks. **Unlink repository** forgets the association and channel while leaving the plugin installed. **Uninstall** requires confirmation.
 
 ## Boundaries of this build
 
@@ -107,9 +107,9 @@ npm ci --ignore-scripts
 npm run package
 ```
 
-The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.3.9.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
+The command checks project TypeScript, builds dist/index.js, runs the backend suite and simulated panel test, then creates release/GitDeck-v0.3.10.zip. Third-party declaration checks are skipped due to conflicting Decky declarations. No token or repository setup is required. Keep generated directories out of version control.
 
-## On-device checks for v0.3.9
+## On-device checks for v0.3.10
 
 1. Upgrade from v0.2.4 and verify that existing sources and GitDeck’s own channel persist.
 2. Open plugin pages from Plugin Library with the D-pad and touch. Check long names and Back navigation.

@@ -322,11 +322,29 @@ function Panel() {
       .then((next) => setCache((current) => (current ? next : current)))
       .catch(console.warn);
   }
+  function settingSwitch(
+    label: string,
+    checked: boolean,
+    onChange: (checked: boolean) => void,
+    description?: string,
+  ) {
+    return (
+      <PanelSectionRow key={label}>
+        <ToggleField
+          label={label}
+          checked={checked}
+          disabled={!!busy}
+          onChange={onChange}
+          description={description}
+        />
+      </PanelSectionRow>
+    );
+  }
   function cacheToggle(key: Cleanup, label: string) {
     if (!cache) return null;
-    return button(label + (cache.policy[key] ? " • On" : " • Off"), () =>
+    return settingSwitch(label, cache.policy[key], (checked) =>
       run("Saving…", async () => {
-        setCache(await rpc<Cache>("downloads", { [key]: !cache.policy[key] }));
+        setCache(await rpc<Cache>("downloads", { [key]: checked }));
       }),
     );
   }
@@ -1068,9 +1086,10 @@ function Panel() {
                   choose(current.repo, current.name),
                 ),
               )}
-              {button(
-                current.paused ? "Resume tracking" : "Pause tracking",
-                () => setPlugin(current, { paused: !current.paused }),
+              {settingSwitch(
+                "Track updates",
+                !current.paused,
+                (checked) => setPlugin(current, { paused: !checked }),
               )}
               {button("Uninstall…", () => setRemove(current))}
               {button(
@@ -1210,9 +1229,10 @@ function Panel() {
                 onChange={(option) => configure({ hours: option.data })}
               />
             </PanelSectionRow>
-            {button(
-              prefs.notify ? "Notifications on" : "Notifications off",
-              () => configure({ notify: !prefs.notify }),
+            {settingSwitch(
+              "Notifications",
+              prefs.notify,
+              (notify) => configure({ notify }),
               "New updates are grouped in a silent notification.",
             )}
             {prefs.notify &&

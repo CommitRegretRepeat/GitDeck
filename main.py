@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 import hashlib
 import io
 import json
@@ -96,6 +97,12 @@ def github_context():
     return context
 
 
+@lru_cache(maxsize=1)
+def _shared_context():
+    # No per-request mutations. Reload trust roots when the plugin restarts.
+    return github_context()
+
+
 # Plugin.lock serialises requests. Primary quotas are independent.
 _retry_at = {"core": 0, "search": 0, "shared": 0}
 _backoff = 60
@@ -134,9 +141,9 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.1"})
     try:
-        https = urllib.request.HTTPSHandler(context=github_context())
+        https = urllib.request.HTTPSHandler(context=_shared_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
             data = res.read(limit + 1)
             if api:
@@ -339,8 +346,10 @@ class Plugin:
         self.backups = self.cache / "backups"
         self.active = {}
         self.interrupted = set()
-        self._resume()
-        self._clean()
+        async with self.lock:
+            await asyncio.to_thread(self._resume)
+            await asyncio.to_thread(self._clean)
+            self.next_cleanup = time.monotonic() + 3600
 
     def _archives(self):
         for path in self.cache.glob("gitdeck-*.zip"):
@@ -449,6 +458,9 @@ class Plugin:
         if not record:
             return False
         success = outcome == "confirmed" and self._matches(digest, record)
+        return self._finalize(digest, record, outcome, success)
+
+    def _finalize(self, digest, record, outcome, success):
         if record["backup"] and not self.backups.is_symlink():
             candidate = self.backups / f"{digest}.pending"
             if candidate.exists():
@@ -481,7 +493,7 @@ class Plugin:
                     continue
                 self.active[digest] = record
                 if self._matches(digest, record):
-                    self._finish(digest, "confirmed")
+                    self._finalize(digest, record, "confirmed", True)
                 else:
                     self.interrupted.add(digest)
             except (TypeError, KeyError, ValueError, OSError):
@@ -538,6 +550,8 @@ class Plugin:
         when, value = self.releases.get(key, (0, None))
         if force or not value or time.monotonic() - when > 1800:
             value = preview_release(repo) if source["channel"] == "preview" else release(repo)
+            if key not in self.releases and len(self.releases) >= 128:
+                del self.releases[min(self.releases, key=lambda k: self.releases[k][0])]
             self.releases[key] = (time.monotonic(), value)
         return value
 
@@ -657,20 +671,46 @@ class Plugin:
         return dict(hours=self.settings["hours"], notify=self.settings["notify"],
                     last=self.settings["last"], retry=retry_at("core"))
 
-    def _scan(self, scheduled, force):
+    def _check_plugins(self, force):
+        rows = self._inventory()
+        offline = None
+        for row in rows:
+            if row["paused"]:
+                row["status"] = "Tracking paused"
+            elif row["repo"]:
+                if offline:
+                    row.update(status=offline, failed=True)
+                    continue
+                try:
+                    rel = self._release(row["repo"], force, row["name"])
+                    row.update(tag=rel["tag"], preview=rel.get("preview", False),
+                               status=status(row["version"], rel["tag"])
+                               if rel["files"] else "No packaged ZIP")
+                except Exception as err:
+                    # All requests use api.github.com. Do not repeat a transport
+                    # timeout per plugin. HTTP and repository errors stay local.
+                    if isinstance(err, (urllib.error.URLError, TimeoutError, ConnectionError)) and not isinstance(err, urllib.error.HTTPError):
+                        offline = "Could not reach GitHub. Check your connection and retry."
+                    row.update(status=offline or str(err), failed=True)
+        return rows, offline
+
+    def _due(self):
         now = int(time.time())
+        elapsed = now - self.settings["scheduled"]
+        hours = self.settings["hours"]
+        return hours and now >= retry_at("core") and not 0 <= elapsed < hours * 3600
+
+    def _scan(self, scheduled, force):
         prefs = self.settings
         if scheduled:
-            elapsed = now - prefs["scheduled"]
-            if (not prefs["hours"] or now < retry_at("core") or
-                    0 <= elapsed < prefs["hours"] * 3600):
+            if not self._due():
                 return None
             force = True
         before = self.self_result
-        rows = self._dispatch("check", {"force": force})
+        rows, offline = self._check_plugins(force)
         complete = not any(row.get("failed") for row in rows)
         try:
-            own = self._self_check(force)
+            own = {"status": offline} if offline else self._self_check(force)
         except Exception as err:
             own = {"status": "Update check failed. " + str(err)}
             complete = False
@@ -807,8 +847,9 @@ class Plugin:
                 raise ValueError("Invalid update settings.")
             return self._preferences(hours=hours, notify=notify)
         if action == "scan":
-            if args.get("scheduled"):
+            if args.get("scheduled") and time.monotonic() >= self.next_cleanup:
                 self._clean()
+                self.next_cleanup = time.monotonic() + 3600
             return self._scan(args.get("scheduled", False), args.get("force", False))
         if action == "ack":
             keys = [k for k in args["keys"] if k in self.pending]
@@ -838,19 +879,7 @@ class Plugin:
         if action == "release":
             return self._release(args["repo"], args.get("force", False), args.get("expected", ""))
         if action == "check":
-            output = []
-            for row in self._inventory():
-                if row["paused"]:
-                    row["status"] = "Tracking paused"
-                elif row["repo"]:
-                    try:
-                        rel = self._release(row["repo"], args.get("force", False), row["name"])
-                        row.update(tag=rel["tag"], preview=rel.get("preview", False), status=status(row["version"], rel["tag"])
-                                   if rel["files"] else "No packaged ZIP")
-                    except Exception as err:
-                        row.update(status=str(err), failed=True)
-                output.append(row)
-            return output
+            return self._check_plugins(args.get("force", False))[0]
         if action == "prepare_update":
             return self._prepare_update(args["name"])
         if action == "update_all":
@@ -882,8 +911,20 @@ class Plugin:
         raise ValueError("Unknown operation.")
 
     async def request(self, action, args):
+        # A timer tick can wait until next minute if a user operation is active.
+        scheduled = action == "scan" and isinstance(args, dict) and args.get("scheduled")
+        if scheduled and self.lock.locked():
+            return {"value": None}
         async with self.lock:
+            if scheduled and time.monotonic() < self.next_cleanup and not self._due():
+                return {"value": None}
+            # Cancelling an RPC cannot stop a running worker thread. Keep its
+            # writes serialized until it finishes, even if the panel goes away.
+            worker = asyncio.create_task(asyncio.to_thread(self._dispatch, action, args))
             try:
-                return {"value": await asyncio.to_thread(self._dispatch, action, args)}
+                return {"value": await asyncio.shield(worker)}
+            except asyncio.CancelledError:
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
             except Exception as err:
                 return {"error": str(err) or "Operation failed."}

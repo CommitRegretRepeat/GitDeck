@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import hashlib
 import io
 import json
@@ -429,6 +431,67 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(scan["settings"]["last"],first)
                 self.assertNotIn("asset",scan["own"])
 
+    async def test_idle_ticks_and_maintenance(self):
+        p = self.plugin
+        p._preferences(hours=0)
+        with patch.object(p, "_clean") as clean, patch.object(p, "_accepted", return_value=True) as accepted:
+            for _ in range(60):
+                self.assertEqual(await p.request("scan", {"scheduled":True}), {"value":None})
+            accepted.assert_not_called()
+            p.next_cleanup = 0
+            async with p.lock:
+                self.assertEqual(await p.request("scan", {"scheduled":True}), {"value":None})
+            clean.assert_not_called()
+            await p.request("scan", {"scheduled":True})
+            await p.request("scan", {"scheduled":True})
+            clean.assert_called_once()
+
+    async def test_cancel_does_not_unlock_live_worker(self):
+        entered, release = asyncio.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+        def dispatch(*args):
+            loop.call_soon_threadsafe(entered.set)
+            release.wait(3)
+        with patch.object(self.plugin, "_dispatch", dispatch):
+            task = asyncio.create_task(self.plugin.request("inventory", {}))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertTrue(self.plugin.lock.locked())
+            finally:
+                release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertFalse(self.plugin.lock.locked())
+
+    def test_transport_failure_stops_scan_but_retry_works(self):
+        self.own_release()
+        rows = [dict(name=str(i), repo="o/r"+str(i), paused=False, version="1") for i in range(20)]
+        with patch.object(self.plugin, "_inventory", side_effect=lambda: [dict(r) for r in rows]):
+            with patch.object(main, "fetch", side_effect=TimeoutError()) as get:
+                result = self.plugin._scan(False, True)
+                get.assert_called_once()
+                self.assertFalse(result["complete"])
+                self.assertTrue(all(r["failed"] for r in result["rows"]))
+                self.assertEqual(result["settings"]["last"], 0)
+            self.assertTrue(self.plugin._scan(False, True)["complete"])
+
+    def test_missing_release_does_not_stop_scan(self):
+        self.own_release()
+        self.install_fixture()
+        self.init_link()
+        with patch.object(self.plugin, "_release", side_effect=main.MissingRelease("Unavailable")):
+            result = self.plugin._scan(False, True)
+            self.assertFalse(result["complete"])
+            self.assertIn("asset", result["own"])
+
+    def test_release_cache_bounded(self):
+        for i in range(130):
+            self.plugin._release("o/r"+str(i))
+        self.assertEqual(len(self.plugin.releases), 128)
+        self.assertIn(("o/r129", "stable"), self.plugin.releases)
+
     def test_scheduled_respects_cooldown(self):
         with patch.dict(main._retry_at, core=main.time.time()+300), patch.object(main,"fetch") as get:
             self.assertIsNone(self.plugin._scan(True, False))
@@ -529,7 +592,9 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with zipfile.ZipFile(path) as archive:
             archive.extractall(self.base)
         fresh=main.Plugin()
-        await fresh._main()
+        with patch.object(fresh, "_matches", wraps=fresh._matches) as verify:
+            await fresh._main()
+            verify.assert_called_once()
         self.assertFalse(path.exists())
         self.assertEqual(fresh.active,{})
 

@@ -23,6 +23,14 @@ class TransportTests(unittest.TestCase):
         self.assertTrue(ctx.check_hostname)
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
 
+    def test_reuse_verified_context(self):
+        main._shared_context.cache_clear()
+        self.addCleanup(main._shared_context.cache_clear)
+        ctx = main._shared_context()
+        self.assertIs(ctx, main._shared_context())
+        self.assertTrue(ctx.check_hostname)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+
     def test_system_fallback(self):
         with patch.dict(sys.modules, {"certifi": None}), \
                 patch.object(ssl, "create_default_context") as factory:

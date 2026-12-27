@@ -400,7 +400,6 @@ function Panel() {
     setOwn({ ...scan.own, version: scan.own.version || installedVersion });
   }
   async function refresh(force = false) {
-    setRows(await rpc<Row[]>("inventory"));
     applyScan(await rpc<Scan>("scan", { force }));
   }
   async function checkSelf(force: boolean, choice: Channel) {
@@ -442,7 +441,6 @@ function Panel() {
   }
   useEffect(() => {
     subscribers.add(applyScan);
-    cacheListeners.add(updateCache);
     const completed = (summary: string) => {
       setMessage(summary);
       void refresh().catch(console.warn);
@@ -451,10 +449,16 @@ function Panel() {
     void checkTerms();
     return () => {
       subscribers.delete(applyScan);
-      cacheListeners.delete(updateCache);
       batchListeners.delete(completed);
     };
   }, []);
+  useEffect(() => {
+    if (page !== "Downloads") return;
+    cacheListeners.add(updateCache);
+    return () => {
+      cacheListeners.delete(updateCache);
+    };
+  }, [page]);
   useEffect(() => {
     if (!preview) return;
     const digest = preview.digest;
@@ -552,8 +556,7 @@ function Panel() {
     if (selfReview) return setSelfReview(undefined);
     if (remove) return setRemove(undefined);
     if (preview || release) {
-      if (preview)
-        void rpc("abandon", { digest: preview.digest }).catch(console.warn);
+      // The preview effect releases this ZIP on change or unmount.
       setPreview(undefined);
       setMessage("");
       if (!preview || release?.files.length === 1) {

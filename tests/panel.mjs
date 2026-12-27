@@ -17,7 +17,7 @@ let cursor, mounted = false, nativeCall;
 const jsx = (type, props) => ({type, props});
 globalThis.SP_JSX = {jsx, jsxs:jsx, Fragment:"fragment"};
 import {afterPatch} from "../node_modules/@decky/ui/dist/utils/patcher.js";
-let external, accepted=false, scans=0;
+let external, accepted=false, scans=0, inventoryReads=0;
 const navigation={NavigateToExternalWeb:url=>external=url};
 globalThis.DFL = new Proxy({}, {get:(_,key)=>key==="showModal"?showModal:key==="GamepadButton"?directions:key==="Navigation"?navigation:key==="afterPatch"?afterPatch:key});
 globalThis.SP_REACT = {
@@ -59,6 +59,7 @@ globalThis.window = {
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
+        if(action==="inventory")inventoryReads++;
         if(action==="terms")return {value:accepted};
         if(action==="accept_terms"){
           assert.match(args.document,/^[a-f0-9]{64}$/);
@@ -192,6 +193,7 @@ assert.equal(scans,0);
 toggle().onChange(true);
 await click("Accept and Continue");
 assert.equal(scans,1);
+assert.equal(inventoryReads,0);
 queued=[{key:"one",name:"Demo",tag:"v2"},{key:"two",name:"GitDeck",tag:"v0.1.4"}];
 await poll();
 assert.equal(notices.length,1);

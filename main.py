@@ -20,6 +20,7 @@ import zipfile
 
 import decky
 
+CLEANUP_INTERVAL = 7 * 86400
 LIMIT = 64 * 1024**2
 API = "https://api.github.com"
 OFFICIAL = "CommitRegretRepeat/GitDeck"
@@ -141,7 +142,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.2"})
     try:
         https = urllib.request.HTTPSHandler(context=_shared_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -348,8 +349,24 @@ class Plugin:
         self.interrupted = set()
         async with self.lock:
             await asyncio.to_thread(self._resume)
-            await asyncio.to_thread(self._clean)
-            self.next_cleanup = time.monotonic() + 3600
+            self.cleanup_stamp = self.state.with_name("last-zip-cleanup.txt")
+            try:
+                last = int(self.cleanup_stamp.read_text())
+                self.next_cleanup = last + CLEANUP_INTERVAL if 0 < last <= time.time() else 0
+            except (OSError, ValueError):
+                self.next_cleanup = 0
+            if time.time() >= self.next_cleanup:
+                await asyncio.to_thread(self._weekly_cleanup)
+
+    def _weekly_cleanup(self):
+        self._clean()
+        now = int(time.time())
+        self.next_cleanup = now + CLEANUP_INTERVAL
+        try:
+            save(self.cleanup_stamp, str(now).encode())
+        except OSError:
+            # Keep the in-memory deadline even if settings are read-only.
+            pass
 
     def _archives(self):
         for path in self.cache.glob("gitdeck-*.zip"):
@@ -494,6 +511,9 @@ class Plugin:
                 self.active[digest] = record
                 if self._matches(digest, record):
                     self._finalize(digest, record, "confirmed", True)
+                elif record["started"] < time.time() - 86400:
+                    self._finish(digest, "unknown")
+                    self._discard(digest)
                 else:
                     self.interrupted.add(digest)
             except (TypeError, KeyError, ValueError, OSError):
@@ -802,6 +822,10 @@ class Plugin:
         return requests
 
     def _dispatch(self, action, args):
+        if action == "panel":
+            if not self._dispatch("terms", args):
+                return None
+            return dict(channel=self.channel, settings=self._preferences())
         if action in ("terms", "accept_terms"):
             if args.get("document") != TERMS_HASH:
                 raise ValueError("Terms differ from the installed version. Reload GitDeck.")
@@ -847,9 +871,8 @@ class Plugin:
                 raise ValueError("Invalid update settings.")
             return self._preferences(hours=hours, notify=notify)
         if action == "scan":
-            if args.get("scheduled") and time.monotonic() >= self.next_cleanup:
-                self._clean()
-                self.next_cleanup = time.monotonic() + 3600
+            if args.get("scheduled") and time.time() >= self.next_cleanup:
+                self._weekly_cleanup()
             return self._scan(args.get("scheduled", False), args.get("force", False))
         if action == "ack":
             keys = [k for k in args["keys"] if k in self.pending]
@@ -911,12 +934,19 @@ class Plugin:
         raise ValueError("Unknown operation.")
 
     async def request(self, action, args):
+        # Consent records are atomically replaced. A read-only panel open
+        # need not wait behind downloads or an in-progress GitHub scan.
+        if action in ("panel", "terms"):
+            try:
+                return {"value": await asyncio.to_thread(self._dispatch, action, args)}
+            except Exception as err:
+                return {"error": str(err) or "Operation failed."}
         # A timer tick can wait until next minute if a user operation is active.
         scheduled = action == "scan" and isinstance(args, dict) and args.get("scheduled")
         if scheduled and self.lock.locked():
             return {"value": None}
         async with self.lock:
-            if scheduled and time.monotonic() < self.next_cleanup and not self._due():
+            if scheduled and time.time() < self.next_cleanup and not self._due():
                 return {"value": None}
             # Cancelling an RPC cannot stop a running worker thread. Keep its
             # writes serialized until it finishes, even if the panel goes away.

@@ -353,6 +353,7 @@ function Panel() {
   const [prefs, setPrefs] = useState<Preferences>();
   const [page, setPage] = useState<Page>("GitDeck");
   const [selection, setSelection] = useState("");
+  const [initialScan, setInitialScan] = useState(false);
   const [partial, setPartial] = useState(false);
   const [channel, setChannel] = useState<Channel>("stable");
   const [own, setOwn] = useState<SelfUpdate>();
@@ -422,21 +423,32 @@ function Panel() {
   }
   async function checkTerms(accept = false) {
     if (accept && !agree) return;
-    await run(accept ? "Saving acceptance…" : "Checking terms…", async () => {
-      const valid = await rpc<boolean>(accept ? "accept_terms" : "terms", {
-        document: termsDocument,
-        agree: accept,
-      });
-      if (valid !== true) {
+    await run(accept ? "Saving acceptance…" : "", async () => {
+      if (accept) {
+        const saved = await rpc<boolean>("accept_terms", {
+          document: termsDocument,
+          agree: true,
+        });
+        if (!saved)
+          throw Error("Could not verify local acceptance. Check the system clock.");
+      }
+      const panel = await rpc<Pick<Scan, "channel" | "settings"> | null>(
+        "panel", { document: termsDocument },
+      );
+      if (!panel) {
         setConsent("review");
-        if (accept)
-          throw Error(
-            "Could not verify local acceptance. Check the system clock.",
-          );
         return;
       }
+      setChannel(panel.channel);
+      setPrefs(panel.settings);
       setConsent("accepted");
-      await refresh();
+      setInitialScan(true);
+      void refresh()
+        .catch((error) => {
+          setPartial(true);
+          setMessage(String(error));
+        })
+        .finally(() => setInitialScan(false));
     });
   }
   useEffect(() => {
@@ -722,7 +734,7 @@ function Panel() {
         {consent !== "accepted" ? (
           <>
             {consent === "loading" ? (
-              !busy && button("Retry", () => checkTerms())
+              !busy && message && button("Retry", () => checkTerms())
             ) : consent === "declined" ? (
               <>
                 {note(
@@ -1000,12 +1012,12 @@ function Panel() {
             {button(
               "Plugin Library",
               () => go("Plugin Library"),
-              linked.length + " linked",
+              initialScan ? "Loading…" : linked.length + " linked",
             )}
             {button(
               "Updates",
               () => go("Updates"),
-              count + " pending" + (partial ? " • Incomplete check" : ""),
+              initialScan ? "Checking for updates…" : count + " pending" + (partial ? " • Incomplete check" : ""),
             )}
             {button("Settings", () => go("Settings"))}
             <PanelSectionRow>
@@ -1082,7 +1094,8 @@ function Panel() {
                 </span>
               </ButtonItem>
             </PanelSectionRow>
-            {!linked.length &&
+            {initialScan && note("Loading plugins…")}
+            {!initialScan && !linked.length &&
               note(
                 "No linked plugins yet. Install one in Discover or link an existing copy.",
               )}
@@ -1143,7 +1156,8 @@ function Panel() {
           )
         ) : page === "Link plugin" ? (
           <>
-            {!rows.some((row) => !row.repo) &&
+            {initialScan && note("Loading plugins…")}
+            {!initialScan && !rows.some((row) => !row.repo) &&
               note("No unlinked plugins found.")}
             {rows
               .filter((row) => !row.repo)
@@ -1160,7 +1174,7 @@ function Panel() {
           </>
         ) : page === "Updates" ? (
           <>
-            {button("Check for updates", () =>
+            {initialScan ? note("Checking for updates…") : button("Check for updates", () =>
               run("Refreshing…", () => refresh(true)),
             )}
             {pending.length > 0 &&
@@ -1213,7 +1227,7 @@ function Panel() {
             {!own?.asset &&
               own &&
               note("GitDeck " + own.version + " • " + own.status)}
-            {!count && !partial && !busy && note("No pending updates.")}
+            {!initialScan && !count && !partial && !busy && note("No pending updates.")}
             {pending.length > 0 && note("Plugin updates • " + pending.length)}
             {pending.map((row) => (
               <PanelSectionRow key={row.name}>
@@ -1299,7 +1313,7 @@ function Panel() {
                 {cacheToggle("update", "Delete after update")}
                 {cacheToggle("cancel", "Delete on cancel")}
                 {note(
-                  "Unused ZIPs expire after 24 hours. Clearing skips pending installs and backups.",
+                  "Weekly cleanup removes unused ZIPs older than 24 hours. Clearing skips pending installs and backups.",
                 )}
                 {confirmClear ? (
                   <>

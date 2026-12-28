@@ -431,6 +431,29 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(scan["settings"]["last"],first)
                 self.assertNotIn("asset",scan["own"])
 
+    async def test_panel_does_not_wait_for_scan_lock(self):
+        p = self.plugin
+        async with p.lock:
+            result = await asyncio.wait_for(p.request("panel", dict(document=main.TERMS_HASH)), 1)
+            self.assertEqual(result["value"]["settings"]["hours"], 6)
+            self.assertIn("error", await p.request("panel", dict(document="changed")))
+            p.acceptance.unlink()
+            self.assertIsNone((await p.request("panel", dict(document=main.TERMS_HASH)))["value"])
+
+    async def test_weekly_cleanup_survives_restart(self):
+        self.plugin._preferences(hours=0)
+        deadline = self.plugin.next_cleanup
+        fresh = main.Plugin()
+        with patch.object(main.time, "time", return_value=deadline-1) as clock, patch.object(fresh, "_clean") as clean:
+            await fresh._main()
+            await fresh.request("scan", dict(scheduled=True))
+            clean.assert_not_called()
+            clock.return_value = deadline
+            await fresh.request("scan", dict(scheduled=True))
+            self.assertEqual(fresh.next_cleanup, deadline + 7*86400)
+            await fresh._main()
+            clean.assert_called_once()
+
     async def test_idle_ticks_and_maintenance(self):
         p = self.plugin
         p._preferences(hours=0)

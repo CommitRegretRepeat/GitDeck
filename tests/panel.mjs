@@ -46,7 +46,7 @@ const replies = {
   prepare: {repo,tag:"v2",notes:"## Changes\n- **Fixed** scrolling",name:"Demo",version:"2",current:"1",digest:"hash"},
   install: args, search:[repo]
 };
-let poll, cleared=false, queued=[], acknowledged=[];
+let poll, cleared=false, queued=[], acknowledged=[], finishScan;
 const notices=[];
 const settlements=[];
 const cache={count:2,size:1024,protected:0,policy:{install:true,update:true,cancel:true,backup:false}};
@@ -60,6 +60,7 @@ globalThis.window = {
       assert.equal(name,"GitDeck");
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
         if(action==="inventory")inventoryReads++;
+        if(action==="panel")return {value:accepted?{channel:replies.self_channel,settings}:null};
         if(action==="terms")return {value:accepted};
         if(action==="accept_terms"){
           assert.match(args.document,/^[a-f0-9]{64}$/);
@@ -89,6 +90,7 @@ globalThis.window = {
         if(action==="ack") { acknowledged=args.keys; return {value:true}; }
         if(action==="scan") {
           scans++;
+          if(scans===1)await new Promise(resolve=>finishScan=resolve);
           const failed=replies.self_check instanceof Error;
           return {value:{rows:replies.check, own:failed?{status:"Offline"}:replies.self_check,
             complete:!failed, settings, alerts:args.scheduled?queued:[], channel:replies.self_channel}};
@@ -194,6 +196,16 @@ toggle().onChange(true);
 await click("Accept and Continue");
 assert.equal(scans,1);
 assert.equal(inventoryReads,0);
+assert.ok(!JSON.stringify(render()).includes("Checking terms"));
+await click("Settings");
+assert.ok(buttons().includes("Download settings"));
+await click("Back");
+await click("Updates");
+assert.ok(JSON.stringify(render()).includes("Checking for updates"));
+assert.ok(!JSON.stringify(render()).includes("No pending updates"));
+await click("Back");
+finishScan();
+await tick();
 queued=[{key:"one",name:"Demo",tag:"v2"},{key:"two",name:"GitDeck",tag:"v0.1.4"}];
 await poll();
 assert.equal(notices.length,1);

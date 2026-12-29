@@ -142,7 +142,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.3"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.5.0"})
     try:
         https = urllib.request.HTTPSHandler(context=_shared_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -184,12 +184,21 @@ def fetch(url, limit=4 * 1024**2):
     return data
 
 
-def lookup(query):
+def search_text(query):
+    if not isinstance(query, str):
+        raise ValueError("Invalid search text.")
     query = query.strip()
     if "/" in query:
-        return [repository(query)]
-    if not 2 <= len(query) <= 80:
+        repository(query)
+    elif not 2 <= len(query) <= 80:
         raise ValueError("Enter 2 to 80 characters.")
+    return query
+
+
+def lookup(query):
+    query = search_text(query)
+    if "/" in query:
+        return [repository(query)]
     params = urllib.parse.urlencode({"q": query + " decky in:name,description,readme", "per_page": 10})
     data = json.loads(fetch(API + "/search/repositories?" + params))
     return [repository(item["full_name"]) for item in data["items"]]
@@ -334,6 +343,17 @@ class Plugin:
                 self.settings.update({k: stored[k] for k in self.settings})
         except (OSError, ValueError, AttributeError):
             pass
+        self.bookmark_path = self.state.with_name("saved-searches.json")
+        try:
+            saved = json.loads(self.bookmark_path.read_text())
+            if not isinstance(saved, list):
+                raise ValueError("Invalid saved searches")
+            self.bookmarks = [search_text(q) for q in saved]
+        except FileNotFoundError:
+            self.bookmarks = []
+        except (ValueError, OSError):
+            # Preserve an unreadable file and keep normal searches available.
+            self.bookmarks = None
         self.pending = set()
         self.download_options = self.state.with_name("downloads.json")
         self.policy = dict(install=True, update=True, cancel=True, backup=False)
@@ -825,7 +845,7 @@ class Plugin:
         if action == "panel":
             if not self._dispatch("terms", args):
                 return None
-            return dict(channel=self.channel, settings=self._preferences())
+            return dict(channel=self.channel, settings=self._preferences(), bookmarks=self.bookmarks)
         if action in ("terms", "accept_terms"):
             if args.get("document") != TERMS_HASH:
                 raise ValueError("Terms differ from the installed version. Reload GitDeck.")
@@ -895,6 +915,19 @@ class Plugin:
             return self._self_install(args)
         if action == "inventory":
             return self._inventory()
+        if action in ("save_search", "remove_search"):
+            if self.bookmarks is None:
+                raise ValueError("Could not read saved-searches.json. Check GitDeck settings.")
+            query = search_text(args.get("query"))
+            remaining = [q for q in self.bookmarks if q.casefold() != query.casefold()]
+            if action == "save_search":
+                if len(remaining) != len(self.bookmarks):
+                    return self.bookmarks
+                remaining.insert(0, query)
+            if remaining != self.bookmarks:
+                save(self.bookmark_path, json.dumps(remaining).encode())
+                self.bookmarks = remaining
+            return self.bookmarks
         if action == "search":
             return lookup(args["query"])
         if action == "plugin_preferences":

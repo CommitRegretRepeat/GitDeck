@@ -32,6 +32,7 @@ type SelfUpdate = {
 type Page =
   | "GitDeck"
   | "Discover"
+  | "Saved searches"
   | "Plugin Library"
   | "Plugin"
   | "Updates"
@@ -359,6 +360,9 @@ function Panel() {
   const [own, setOwn] = useState<SelfUpdate>();
   const [rows, setRows] = useState<Row[]>([]);
   const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState("");
+  const [bookmarks, setBookmarks] = useState<string[] | null>([]);
+  const [removing, setRemoving] = useState(false);
   const [results, setResults] = useState<string[]>([]);
   const [release, setRelease] = useState<Release>();
   const [preview, setPreview] = useState<Preview>();
@@ -390,16 +394,28 @@ function Panel() {
     searching.current = true;
     try {
       await run("Searching…", async () => {
+        setQuery(value.trim());
+        setSearched("");
         setResults([]);
         const repos = await rpc<string[]>("search", { query: value.trim() });
-        if (!repos.length) setMessage("No results. Try owner/repo.");
         setResults(repos);
+        setSearched(value.trim());
       });
     } finally {
       searching.current = false;
     }
   }
+  function changeBookmark(value: string, remove: boolean) {
+    return run(remove ? "Removing…" : "Saving…", async () => {
+      const next = await rpc<string[]>(remove ? "remove_search" : "save_search", {
+        query: value,
+      });
+      setBookmarks(next);
+      if (!next.length) setRemoving(false);
+    });
+  }
   function home() {
+    setSearched("");
     setTarget("");
     setRelease(undefined);
     setPreview(undefined);
@@ -447,13 +463,14 @@ function Panel() {
         if (!saved)
           throw Error("Could not verify local acceptance. Check the system clock.");
       }
-      const panel = await rpc<Pick<Scan, "channel" | "settings"> | null>(
+      const panel = await rpc<(Pick<Scan, "channel" | "settings"> & { bookmarks: string[] | null }) | null>(
         "panel", { document: termsDocument },
       );
       if (!panel) {
         setConsent("review");
         return;
       }
+      setBookmarks(panel.bookmarks);
       setChannel(panel.channel);
       setPrefs(panel.settings);
       setConsent("accepted");
@@ -593,7 +610,12 @@ function Panel() {
       return;
     }
     if (page === "Link plugin" && target) return home();
-    if (page === "Discover" && results.length) return home();
+    if (page === "Saved searches") {
+      if (removing) return setRemoving(false);
+      setMessage("");
+      return setPage("Discover");
+    }
+    if (page === "Discover" && searched) return home();
     go(
       page === "Downloads"
         ? "Settings"
@@ -876,6 +898,28 @@ function Panel() {
               }),
             )}
           </>
+        ) : page === "Saved searches" ? (
+          <>
+            {!bookmarks
+              ? note("Could not read saved-searches.json. Your searches have not been overwritten.")
+              : !bookmarks.length
+                ? note("No saved searches yet. Search in Discover and select + Save search below the results.")
+                : (
+                  <>
+                    {button(removing ? "Done" : "Remove saved searches", () =>
+                      setRemoving(!removing),
+                    )}
+                    {bookmarks.map((value) =>
+                      removing
+                        ? button("Remove • " + value, () => changeBookmark(value, true))
+                        : button(value, () => {
+                            setPage("Discover");
+                            void search(value);
+                          }),
+                    )}
+                  </>
+                )}
+          </>
         ) : detail ||
           page === "Discover" ||
           (page === "Link plugin" && target) ? (
@@ -1026,10 +1070,20 @@ function Panel() {
                 </PanelSectionRow>
                 {button("Search GitHub", () => search(query))}
 
+                {page === "Discover" && button("Saved searches", () => {
+                  setMessage("");
+                  setPage("Saved searches");
+                })}
+                {searched && !results.length && note("No results. Try owner/repo.")}
                 {results.map((repo) =>
                   button(repo, () =>
                     run("Checking release…", () => choose(repo, target)),
                   ),
+                )}
+                {page === "Discover" && searched && (
+                  bookmarks?.some((q) => q.toLowerCase() === searched.toLowerCase())
+                    ? note("Saved search • " + searched)
+                    : button("+ Save search", () => changeBookmark(searched, false), searched)
                 )}
               </>
             )}

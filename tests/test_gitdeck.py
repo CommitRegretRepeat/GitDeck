@@ -60,7 +60,7 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     async def test_consent_blocks_operations_and_background(self):
         self.plugin.acceptance.unlink()
         with patch.object(main, "fetch") as fetch:
-            for action in ("search", "prepare", "install", "self_install", "scan",
+            for action in ("save_search", "remove_search", "search", "prepare", "install", "self_install", "scan",
                            "self_check", "unlink", "inventory", "preferences"):
                 self.assertIn("Accept", (await self.plugin.request(action, {}))["error"])
             self.assertIsNone(self.plugin._dispatch("scan", {"scheduled":True}))
@@ -430,6 +430,29 @@ class Tests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(scan["complete"])
                 self.assertEqual(scan["settings"]["last"],first)
                 self.assertNotIn("asset",scan["own"])
+
+    async def test_saved_searches_are_local_and_persistent(self):
+        p = self.plugin
+        with patch.object(main, "fetch") as get:
+            self.assertEqual(p._dispatch("save_search", {"query":"  Demo  "}), ["Demo"])
+            self.assertEqual(p._dispatch("save_search", {"query":"demo"}), ["Demo"])
+            p._dispatch("save_search", {"query":"owner/repo"})
+            fresh = main.Plugin()
+            await fresh._main()
+            state = fresh._dispatch("panel", {"document":main.TERMS_HASH})
+            self.assertEqual(state["bookmarks"], ["owner/repo", "Demo"])
+            self.assertEqual(fresh._dispatch("remove_search", {"query":"Demo"}), ["owner/repo"])
+            await fresh._main()
+            self.assertEqual(fresh.bookmarks, ["owner/repo"])
+            for value in ("", "a", "a"*81, "a/b/c", None):
+                with self.assertRaises(ValueError):
+                    fresh._dispatch("save_search", {"query":value})
+            fresh.bookmark_path.write_text("broken")
+            await fresh._main()
+            with self.assertRaises(ValueError):
+                fresh._dispatch("save_search", {"query":"Demo"})
+            self.assertEqual(fresh.bookmark_path.read_text(), "broken")
+            get.assert_not_called()
 
     async def test_panel_does_not_wait_for_scan_lock(self):
         p = self.plugin

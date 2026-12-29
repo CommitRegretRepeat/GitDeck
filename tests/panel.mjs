@@ -49,6 +49,7 @@ const replies = {
 let poll, cleared=false, queued=[], acknowledged=[], finishScan;
 const notices=[];
 const searches=[];
+let bookmarks=[];
 const settlements=[];
 const cache={count:2,size:1024,protected:0,policy:{install:true,update:true,cancel:true,backup:false}};
 let promptHandler,batchHandler,complete;
@@ -62,7 +63,7 @@ globalThis.window = {
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
         if(action==="search")searches.push(args.query);
         if(action==="inventory")inventoryReads++;
-        if(action==="panel")return {value:accepted?{channel:replies.self_channel,settings}:null};
+        if(action==="panel")return {value:accepted?{bookmarks,channel:replies.self_channel,settings}:null};
         if(action==="terms")return {value:accepted};
         if(action==="accept_terms"){
           assert.match(args.document,/^[a-f0-9]{64}$/);
@@ -80,6 +81,8 @@ globalThis.window = {
           assert.equal(args.confirmed,true);
           return {value:args.digests.map(hash=>({hash,name:hash,artifact:"file:///"+hash,version:"2",install_type:2}))};
         }
+        if(action==="save_search")return {value:bookmarks=[args.query,...bookmarks]};
+        if(action==="remove_search")return {value:bookmarks=bookmarks.filter(q=>q!==args.query)};
         if(action==="downloads"){Object.assign(cache.policy,args);return {value:cache};}
         if(action==="clear_cache"){cache.count=0;return {value:cache};}
         if(action==="settle"){settlements.push(args);return {value:true};}
@@ -437,6 +440,27 @@ form.onSubmit(enter);
 await tick();
 await click("Search GitHub");
 assert.deepEqual(searches,["Demo","Demo","Demo"]);
+assert.equal(buttons().at(-1),"+ Save search");
+render().find(n=>n.type==="TextField").props.onChange({target:{value:"Draft"}});
+await click("+ Save search");
+assert.deepEqual(bookmarks,["Demo"]);
+assert.ok(!buttons().includes("+ Save search"));
+await click("Saved searches");
+await click("Back");
+assert.equal(render().find(n=>n.type==="TextField").props.value,"Draft");
+await click("Saved searches");
+assert.equal(searches.length,3);
+await click("Demo");
+assert.deepEqual(searches,["Demo","Demo","Demo","Demo"]);
+assert.equal(render().find(n=>n.type==="TextField").props.value,"Demo");
+assert.ok(buttons().includes(repo));
+await click("Saved searches");
+await click("Remove saved searches");
+await click("Remove • Demo");
+assert.ok(JSON.stringify(render()).includes("No saved searches yet"));
+await click("Back");
+assert.equal(buttons().at(-1),"+ Save search");
+assert.equal(searches.length,4);
 assertNoFooter();
 replies.release.files.push({id:2,file:"Alternate.zip",size:12});
 replies.prepare.current = "";
@@ -450,6 +474,18 @@ assert.ok(!buttons().includes("View release on GitHub"));
 assert.ok(JSON.stringify(render()).includes("Unverified third-party software"));
 await click("Cancel");
 assert.equal(nativeCall,undefined);
+await click("Back"); // Leave the multi-ZIP release picker.
+replies.search=[];
+render().find(n=>n.type==="TextField").props.onChange({target:{value:"Future plugin"}});
+await click("Search GitHub");
+await click("+ Save search");
+assert.deepEqual(bookmarks,["Future plugin"]);
+assert.ok(JSON.stringify(render()).includes("No results."));
+await click("Saved searches");
+replies.search=[repo];
+await click("Future plugin");
+assert.equal(searches.at(-1),"Future plugin");
+assert.ok(buttons().includes(repo));
 console.log("Panel smoke test passed: search, ZIP review, update handoff and removal cancellation.");
 
 plugin.onDismount();

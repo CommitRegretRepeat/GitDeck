@@ -35,6 +35,9 @@ globalThis.SP_REACT = {
 const repo = "Demo/Decky";
 const args = ["file:///test.zip", "Demo", "2", "hash", 2];
 const selfArgs = ["file:///gitdeck.zip", "GitDeck", "0.1.4", "hash", 2];
+const result={repo,stars:1234,archived:true};
+const published="2026-12-06T22:00:00Z";
+let dateCallback, dateRequests=0;
 const replies = {
   self_channel:"stable",
   self_check: {notes:"New reader controls",version:"0.1.3",status:"Update available",tag:"v0.1.4",asset:{digest:"sha256:hash"}},
@@ -42,9 +45,9 @@ const replies = {
   inventory: [{name:"Demo",version:"1",repo}],
   check: [{name:"Demo",version:"1",repo,tag:"v2",status:"Update available"},
     {name:"Second",version:"2",repo:"Second/Plugin",tag:"v2",status:"Current"}],
-  release: {repo,tag:"v2",files:[{id:1,file:"Demo.zip",size:10}]},
+  release: {repo,published,tag:"v2",files:[{id:1,file:"Demo.zip",size:10}]},
   prepare: {repo,tag:"v2",notes:"## Changes\n- **Fixed** scrolling",name:"Demo",version:"2",current:"1",digest:"hash"},
-  install: args, search:[repo]
+  install: args, search:[result]
 };
 let poll, cleared=false, queued=[], acknowledged=[], finishScan;
 const notices=[];
@@ -55,12 +58,15 @@ const cache={count:2,size:1024,protected:0,policy:{install:true,update:true,canc
 let promptHandler,batchHandler,complete;
 const settings={hours:6,notify:true,last:1700000000,retry:0};
 globalThis.window = {
+  setTimeout(fn,ms){assert.equal(ms,450);dateCallback=fn;return 50;},
+  clearTimeout(id){if(id===50) dateCallback=undefined;},
   setInterval(fn,ms) { assert.equal(ms,60000); poll=fn; return 99; },
   clearInterval(id) { assert.equal(id,99); cleared=true; },
   __DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit:{
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
+        if(action==="release_date"){dateRequests++;assert.equal(args.repo,repo);return {value:published};}
         if(action==="search")searches.push(args.query);
         if(action==="inventory")inventoryReads++;
         if(action==="panel")return {value:accepted?{bookmarks,channel:replies.self_channel,settings}:null};
@@ -455,6 +461,18 @@ assert.ok(enter.prevented && enter.stopped);
 form.onSubmit(enter);
 await tick();
 assert.deepEqual(searches,["Demo"]);
+assert.ok(JSON.stringify(render()).includes("1,234 stars"));
+assert.ok(JSON.stringify(render()).includes("Archived"));
+const row=render().find(n=>n.props.onFocusCapture).props;
+row.onFocusCapture();
+row.onBlurCapture();
+assert.equal(dateCallback,undefined);
+assert.equal(dateRequests,0);
+row.onMouseEnter();
+dateCallback();
+await tick();
+assert.equal(dateRequests,1);
+assert.ok(JSON.stringify(render()).includes("6 Dec 2026"));
 assert.ok(buttons().includes(repo));
 form.onSubmit(enter);
 await tick();
@@ -489,7 +507,9 @@ replies.release.files.push({id:2,file:"Alternate.zip",size:12});
 replies.prepare.current = "";
 await click(repo);
 assertNoFooter();
+assert.ok(JSON.stringify(render()).includes("Archived repository"));
 await click("Demo.zip");
+assert.ok(JSON.stringify(render()).includes("6 Dec 2026"));
 assertNoFooter();
 assert.ok(buttons().includes("Install Anyway"));
 assert.ok(buttons().includes("View Repository"));
@@ -505,7 +525,7 @@ await click("+ Save search");
 assert.deepEqual(bookmarks,["Future plugin"]);
 assert.ok(JSON.stringify(render()).includes("No results."));
 await click("Saved searches");
-replies.search=[repo];
+replies.search=[result];
 await click("Future plugin");
 assert.equal(searches.at(-1),"Future plugin");
 assert.ok(buttons().includes(repo));

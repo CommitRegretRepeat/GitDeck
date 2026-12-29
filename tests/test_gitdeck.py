@@ -95,10 +95,36 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(main.status(a,b),label)
 
     def test_url(self):
-        self.assertEqual(main.lookup("https://github.com/o/r.git"), ["o/r"])
+        self.assertEqual(main.lookup("https://github.com/o/r.git")[0]["repo"], "o/r")
         for bad in ["o/..","other.host/o/r","http://github.com/o/r","o/r?x"]:
             with self.assertRaises(ValueError):
                 main.repository(bad)
+
+    def test_result_metadata_and_cached_release_date(self):
+        date = "2026-12-06T22:00:00Z"
+        items = [dict(full_name="o/r", stargazers_count=1234, archived=True),
+                 dict(full_name="o/b", stargazers_count=0, archived=False)]
+        search = json.dumps(dict(items=items))
+        release = json.dumps(dict(tag_name="v1", assets=[], published_at=date))
+        with patch.object(main, "fetch", side_effect=[search, release, search]) as get:
+            rows = self.plugin._dispatch("search", dict(query="Demo"))
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(rows, [dict(repo="o/r", stars=1234, archived=True),
+                                    dict(repo="o/b", stars=0, archived=False)])
+            self.assertEqual(self.plugin._dispatch("release_date", dict(repo="o/r")), date)
+            self.assertEqual(self.plugin._dispatch("release", dict(repo="o/r"))["published"], date)
+            rows = self.plugin._dispatch("search", dict(query="Demo"))
+            self.assertEqual(rows[0]["published"], date)
+            self.assertNotIn("published", rows[1])
+            self.assertEqual(get.call_count, 3)
+
+    def test_direct_repo_metadata_and_missing_release(self):
+        with patch.object(main, "fetch", return_value='{"stargazers_count":1,"archived":true}') as get:
+            self.assertEqual(main.lookup("o/r"), [dict(repo="o/r", stars=1, archived=True)])
+            get.assert_called_once_with(main.API+"/repos/o/r")
+        with patch.object(main, "fetch", side_effect=main.MissingRelease("not found")):
+            self.assertEqual(main.lookup("o/r"), [dict(repo="o/r", stars=None, archived=None)])
+            self.assertIsNone(self.plugin._dispatch("release_date", dict(repo="o/r")))
 
     def test_archive_paths(self):
         for path in ["../x","Demo/../x","/etc/x","Demo/./x","Other/file","Demo/PLUGIN.json"]:

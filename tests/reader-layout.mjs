@@ -32,9 +32,9 @@ function setup() {
     const styles=document.createElement("style");
     styles.textContent="button {width:100%;height:40px;white-space:nowrap;overflow:hidden;padding:4px 12px}"+searchStyles;
     const owner="W".repeat(39), name="M".repeat(100), repo=owner+"/"+name;
-    const cases=[[repo,"repo"],["Saved searches","saved"],["+ Save search","save",repo],
+    const cases=[[repo,"repo","123,456 stars • Latest stable • 28 Sept 2026"],["Saved searches","saved"],["+ Save search","save",repo],
       ["Remove saved searches","remove"],["Remove • "+repo,"remove"],[repo,"text"],[name+".zip","text"]];
-    host.append(styles,...cases.map(([label,kind,caption])=>searchRow(label,kind,()=>{},false,caption)));
+    host.append(styles,...cases.map(([label,kind,caption])=>searchRow(label,kind,()=>{},false,caption,kind==="repo"?{archived:true}:undefined)));
     document.body.append(host);
     const buttons=[...host.querySelectorAll("button")];
     if(buttons.length!==cases.length || !buttons[0].textContent.includes(name)

@@ -142,7 +142,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.5.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.5.3"})
     try:
         https = urllib.request.HTTPSHandler(context=_shared_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -195,13 +195,26 @@ def search_text(query):
     return query
 
 
+def repository_summary(repo, item):
+    stars = item.get("stargazers_count")
+    archived = item.get("archived")
+    return dict(repo=repo, stars=stars if type(stars) is int and stars >= 0 else None,
+                archived=archived if type(archived) is bool else None)
+
+
 def lookup(query):
     query = search_text(query)
     if "/" in query:
-        return [repository(query)]
+        repo = repository(query)
+        try:
+            data = json.loads(fetch(f"{API}/repos/{repo}"))
+        except (ValueError, OSError):
+            # A metadata failure must not block opening a known repository.
+            data = {}
+        return [repository_summary(repo, data)]
     params = urllib.parse.urlencode({"q": query + " decky in:name,description,readme", "per_page": 10})
     data = json.loads(fetch(API + "/search/repositories?" + params))
-    return [repository(item["full_name"]) for item in data["items"]]
+    return [repository_summary(repository(item["full_name"]), item) for item in data["items"]]
 
 
 def release(repo):
@@ -220,7 +233,9 @@ def release_files(repo, data):
                               url=item["browser_download_url"], digest=item.get("digest")))
     body = data.get("body")
     notes = body.strip() if isinstance(body, str) else ""
-    return dict(repo=repo, tag=data["tag_name"], files=files, notes=notes)
+    published = data.get("published_at")
+    return dict(repo=repo, tag=data["tag_name"], files=files, notes=notes,
+                published=published if isinstance(published, str) else None)
 
 
 def version_key(tag):
@@ -926,7 +941,17 @@ class Plugin:
                 self.bookmarks = remaining
             return self.bookmarks
         if action == "search":
-            return lookup(args["query"])
+            results = lookup(args["query"])
+            for item in results:
+                cached = self.releases.get((item["repo"], "stable"))
+                if cached and time.monotonic() - cached[0] <= 1800:
+                    item["published"] = cached[1].get("published")
+            return results
+        if action == "release_date":
+            try:
+                return self._release(args["repo"]).get("published")
+            except MissingRelease:
+                return None
         if action == "plugin_preferences":
             return self._set_source(args)
         if action == "release":

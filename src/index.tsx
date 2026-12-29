@@ -50,7 +50,7 @@ type Row = {
   tag?: string;
 };
 type Asset = { id: number; file: string; size: number };
-type Release = { preview?: boolean; repo: string; tag: string; files: Asset[] };
+type Release = { published?: string | null; preview?: boolean; repo: string; tag: string; files: Asset[] };
 type Preview = Row & {
   notes?: string;
   current: string;
@@ -362,18 +362,48 @@ const searchIcons = {
   done: ["#71e8b4", "M5 12l5 5 9-10"],
 };
 
+type SearchResult = {
+  repo: string;
+  stars: number | null;
+  archived: boolean | null;
+  published?: string | null;
+};
+
+function releaseDate(value?: string | null) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "Release date unavailable";
+  return "Latest stable " + new Date(value).toLocaleDateString("en-GB", {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  });
+}
+
+function repoStats(item: SearchResult) {
+  return [
+    item.stars == null ? "" : item.stars.toLocaleString("en-US") + (item.stars === 1 ? " star" : " stars"),
+    item.published === undefined ? "" : releaseDate(item.published),
+  ].filter(Boolean).join(" • ");
+}
+
 function searchRow(
   label: string,
   kind: keyof typeof searchIcons | "repo" | "text",
   click: () => void,
   disabled: boolean,
   caption?: string,
+  result?: SearchResult,
+  focus?: (item?: SearchResult) => void,
 ) {
   const icon = kind === "repo" || kind === "text" ? null : searchIcons[kind];
   const [owner, name] = kind === "repo" ? label.split("/") : [];
   return (
     <PanelSectionRow key={kind + ":" + label}>
-      <div className="gitdeck-search-row">
+      <div className="gitdeck-search-row"
+        {...(focus && {
+          onFocusCapture: () => focus(result),
+          onBlurCapture: () => focus(),
+          onMouseEnter: () => focus(result),
+          onMouseLeave: () => focus(),
+        })}
+      >
         <ButtonItem layout="below" disabled={disabled} onClick={click}>
           <span className="gitdeck-search-label" aria-label={label}>
             {icon && (
@@ -386,6 +416,9 @@ function searchRow(
             <span className="gitdeck-search-copy">
               {name || (kind === "save" ? "Save search" : label)}
               {owner && <span>by {owner}</span>}
+              {result?.archived && (
+                <span><strong style={{ background: "#ffcf80", color: "#302008", padding: "1px 5px", borderRadius: 4 }}>Archived</strong></span>
+              )}
               {caption && <span>{caption}</span>}
             </span>
           </span>
@@ -441,7 +474,23 @@ function Panel() {
   const [searched, setSearched] = useState("");
   const [bookmarks, setBookmarks] = useState<string[] | null>([]);
   const [removing, setRemoving] = useState(false);
-  const [results, setResults] = useState<string[]>([]);
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const dateTimer = useRef<number | undefined>(undefined);
+  const loadingDates = useRef(new Set<string>());
+  function focusResult(item?: SearchResult) {
+    window.clearTimeout(dateTimer.current);
+    if (!item || busy || item.published !== undefined) return;
+    dateTimer.current = window.setTimeout(() => {
+      if (loadingDates.current.has(item.repo)) return;
+      loadingDates.current.add(item.repo);
+      void rpc<string | null>("release_date", { repo: item.repo })
+        .then((published) => setResults((rows) => rows.map((row) =>
+          row === item ? { ...row, published } : row,
+        )))
+        .catch(() => { /* Metadata is optional. Opening the result can retry. */ })
+        .finally(() => loadingDates.current.delete(item.repo));
+    }, 450);
+  }
   const [release, setRelease] = useState<Release>();
   const [preview, setPreview] = useState<Preview>();
   const [target, setTarget] = useState("");
@@ -469,13 +518,14 @@ function Panel() {
   const searching = useRef(false);
   async function search(value: string) {
     if (busy || searching.current || !value.trim()) return;
+    focusResult();
     searching.current = true;
     try {
       await run("Searching…", async () => {
         setQuery(value.trim());
         setSearched("");
         setResults([]);
-        const repos = await rpc<string[]>("search", { query: value.trim() });
+        const repos = await rpc<SearchResult[]>("search", { query: value.trim() });
         setResults(repos);
         setSearched(value.trim());
       });
@@ -493,6 +543,7 @@ function Panel() {
     });
   }
   function home() {
+    focusResult();
     setSearched("");
     setTarget("");
     setRelease(undefined);
@@ -570,6 +621,7 @@ function Panel() {
     batchListeners.add(completed);
     void checkTerms();
     return () => {
+      window.clearTimeout(dateTimer.current);
       subscribers.delete(applyScan);
       batchListeners.delete(completed);
     };
@@ -594,7 +646,13 @@ function Panel() {
     );
   }
   async function choose(repo: string, expected: string) {
+    focusResult();
     const rel = await rpc<Release>("release", { repo, expected });
+    if (!rel.preview && results.length) {
+      setResults((rows) => rows.map((row) =>
+        row.repo === repo ? { ...row, published: rel.published ?? null } : row,
+      ));
+    }
     setRelease(rel);
     setTarget(expected);
     if (rel.files.length === 1) await prepare(rel, rel.files[0], expected);
@@ -782,6 +840,7 @@ function Panel() {
       </>
     );
   }
+  const selectedResult = results.find((item) => item.repo === release?.repo);
   const title =
     consent !== "accepted"
       ? "Welcome to GitDeck"
@@ -1016,6 +1075,8 @@ function Panel() {
           page === "Discover" ||
           (page === "Link plugin" && target) ? (
           <>
+            {selectedResult?.archived && note("Archived repository • This repository is read-only.")}
+            {selectedResult && note(repoStats(selectedResult))}
             {preview ? (
               <>
                 {preview.current && linked.some((row) => row.name === preview.name) ? (
@@ -1165,12 +1226,15 @@ function Panel() {
 
                 {page === "Discover" && searchButton("Saved searches", "saved", () => {
                   setMessage("");
+                  focusResult();
                   setPage("Saved searches");
                 })}
                 {searched && !results.length && note("No results. Try owner/repo.")}
-                {results.map((repo) =>
-                  searchButton(repo, "repo", () =>
-                    run("Checking release…", () => choose(repo, target)),
+                {results.map((item) =>
+                  searchRow(
+                    item.repo, "repo",
+                    () => run("Checking release…", () => choose(item.repo, target)),
+                    !!busy, repoStats(item), item, focusResult,
                   ),
                 )}
                 {page === "Discover" && searched && (

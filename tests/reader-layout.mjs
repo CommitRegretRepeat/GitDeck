@@ -9,11 +9,13 @@ import assert from "node:assert/strict";
 function setup() {
   const effects = [];
   globalThis.SP_REACT = {useRef:initial=>({current:initial}), useEffect:fn=>effects.push(fn)};
-  globalThis.DFL = {ModalRoot:"div",Focusable:"div",GamepadButton:{DIR_UP:9,DIR_DOWN:10}};
+  globalThis.DFL = {PanelSectionRow:"div",ButtonItem:"button",ModalRoot:"div",Focusable:"div",GamepadButton:{DIR_UP:9,DIR_DOWN:10}};
   function element(tag, props) {
-    const node = document.createElement(tag);
+    const node = ["svg","rect","path"].includes(tag)
+      ? document.createElementNS("http://www.w3.org/2000/svg",tag)
+      : document.createElement(tag);
     for (const [key,value] of Object.entries(props)){
-      if(key==="children") node.append(...[value].flat(Infinity));
+      if(key==="children") node.append(...[value].flat(Infinity).filter(v=>v!=null && typeof v!=="boolean"));
       else if(key==="ref") value.current=node;
       else if(key==="style") Object.assign(node.style,value);
       else if(key.startsWith("on")) node.addEventListener(key.slice(2).toLowerCase(),value);
@@ -25,7 +27,36 @@ function setup() {
   window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
     connect:_version=>({_version,callable:()=>()=>{}})
   };
+  function checkSearch() {
+    const host=document.createElement("div");
+    const styles=document.createElement("style");
+    styles.textContent="button {width:100%;height:40px;white-space:nowrap;overflow:hidden;padding:4px 12px}"+searchStyles;
+    const owner="W".repeat(39), name="M".repeat(100), repo=owner+"/"+name;
+    const cases=[[repo,"repo"],["Saved searches","saved"],["+ Save search","save",repo],
+      ["Remove saved searches","remove"],["Remove • "+repo,"remove"],[repo,"text"],[name+".zip","text"]];
+    host.append(styles,...cases.map(([label,kind,caption])=>searchRow(label,kind,()=>{},false,caption)));
+    document.body.append(host);
+    const buttons=[...host.querySelectorAll("button")];
+    if(buttons.length!==cases.length || !buttons[0].textContent.includes(name)
+      || !buttons[0].textContent.includes(owner)) throw Error("Missing search text");
+    for(const width of [200,260,320]){
+      host.style.width=width+"px";
+      for(const button of buttons){
+        if(button.scrollWidth>button.clientWidth+1 || button.scrollHeight>button.clientHeight+1)
+          throw Error("Clipped button at "+width);
+        const box=button.getBoundingClientRect();
+        const range=document.createRange();
+        range.selectNodeContents(button.querySelector(".gitdeck-search-copy"));
+        for(const r of range.getClientRects()){
+          if(r.left<box.left-1 || r.right>box.right+1 || r.bottom>box.bottom+1)
+            throw Error("Overflow at "+width);
+        }
+      }
+    }
+    host.remove();
+  }
   function check(mode) {
+    if(mode==="screen") checkSearch();
     const fallback=mode==="fallback";
     // Model a Steam dialog that clips fixed children to its own small box.
     const host=document.createElement("div");

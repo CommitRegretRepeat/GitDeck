@@ -317,6 +317,84 @@ async function submit(
   }
 }
 
+const searchStyles = `
+  .gitdeck-search-row, .gitdeck-search-row * {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .gitdeck-search-row { width: 100%; }
+  .gitdeck-search-row :is(button, [role="button"], .DialogButton) {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 40px;
+    white-space: normal !important;
+  }
+  .gitdeck-search-label {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 5px 0;
+    text-align: left;
+  }
+  .gitdeck-search-label svg { flex: 0 0 24px; }
+  .gitdeck-search-copy, .gitdeck-search-copy > span {
+    display: block;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .gitdeck-search-copy > span {
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 400;
+    opacity: .85;
+  }
+`;
+
+const searchIcons = {
+  save: ["#71e8b4", "M12 6v12M6 12h12"],
+  saved: ["#86ceff", "M7 5h10v14l-5-3-5 3Z"],
+  remove: ["#ff9898", "M5 7h14M10 4h4M7 7l1 12h8l1-12M10 10v6M14 10v6"],
+  done: ["#71e8b4", "M5 12l5 5 9-10"],
+};
+
+function searchRow(
+  label: string,
+  kind: keyof typeof searchIcons | "repo" | "text",
+  click: () => void,
+  disabled: boolean,
+  caption?: string,
+) {
+  const icon = kind === "repo" || kind === "text" ? null : searchIcons[kind];
+  const [owner, name] = kind === "repo" ? label.split("/") : [];
+  return (
+    <PanelSectionRow key={kind + ":" + label}>
+      <div className="gitdeck-search-row">
+        <ButtonItem layout="below" disabled={disabled} onClick={click}>
+          <span className="gitdeck-search-label" aria-label={label}>
+            {icon && (
+              <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24">
+                <rect width="24" height="24" rx="6" fill={icon[0]} />
+                <path d={icon[1]} fill="none" stroke="#102435" strokeWidth="2"
+                  strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+            <span className="gitdeck-search-copy">
+              {name || (kind === "save" ? "Save search" : label)}
+              {owner && <span>by {owner}</span>}
+              {caption && <span>{caption}</span>}
+            </span>
+          </span>
+        </ButtonItem>
+      </div>
+    </PanelSectionRow>
+  );
+}
+
 function Panel() {
   const [cache, setCache] = useState<Cache>();
   const [confirmClear, setConfirmClear] = useState(false);
@@ -533,6 +611,12 @@ function Panel() {
       </ButtonItem>
     </PanelSectionRow>
   );
+  const searchButton = (
+    label: string,
+    kind: Parameters<typeof searchRow>[1],
+    click: () => void,
+    caption?: string,
+  ) => searchRow(label, kind, click, !!busy, caption);
   const note = (s: string) => (
     <PanelSectionRow>
       <div
@@ -721,6 +805,7 @@ function Panel() {
         }
       }}
     >
+      <style>{searchStyles}</style>
       <PanelSection
         title={title === "GitDeck" ? "GitDeck " + installedVersion : title}
       >
@@ -906,13 +991,15 @@ function Panel() {
                 ? note("No saved searches yet. Search in Discover and select + Save search below the results.")
                 : (
                   <>
-                    {button(removing ? "Done" : "Remove saved searches", () =>
-                      setRemoving(!removing),
+                    {searchButton(
+                      removing ? "Done" : "Remove saved searches",
+                      removing ? "done" : "remove",
+                      () => setRemoving(!removing),
                     )}
                     {bookmarks.map((value) =>
                       removing
-                        ? button("Remove • " + value, () => changeBookmark(value, true))
-                        : button(value, () => {
+                        ? searchButton("Remove • " + value, "remove", () => changeBookmark(value, true))
+                        : searchButton(value, "text", () => {
                             setPage("Discover");
                             void search(value);
                           }),
@@ -1028,8 +1115,9 @@ function Panel() {
                     "This release has no packaged ZIP. Source archives are unsupported.",
                   )}
                 {release.files.map((a) =>
-                  button(
+                  searchButton(
                     a.file,
+                    "text",
                     () =>
                       run("Checking ZIP…", () => prepare(release, a, target)),
                     (a.size / 1048576).toFixed(1) + " MiB",
@@ -1070,20 +1158,20 @@ function Panel() {
                 </PanelSectionRow>
                 {button("Search GitHub", () => search(query))}
 
-                {page === "Discover" && button("Saved searches", () => {
+                {page === "Discover" && searchButton("Saved searches", "saved", () => {
                   setMessage("");
                   setPage("Saved searches");
                 })}
                 {searched && !results.length && note("No results. Try owner/repo.")}
                 {results.map((repo) =>
-                  button(repo, () =>
+                  searchButton(repo, "repo", () =>
                     run("Checking release…", () => choose(repo, target)),
                   ),
                 )}
                 {page === "Discover" && searched && (
                   bookmarks?.some((q) => q.toLowerCase() === searched.toLowerCase())
                     ? note("Saved search • " + searched)
-                    : button("+ Save search", () => changeBookmark(searched, false), searched)
+                    : searchButton("+ Save search", "save", () => changeBookmark(searched, false), searched)
                 )}
               </>
             )}

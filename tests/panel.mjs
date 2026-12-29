@@ -138,6 +138,7 @@ function render() {
 }
 function labelOf(n){
   const child=n.props.children;
+  if(child?.props?.className==="gitdeck-search-label")return child.props["aria-label"];
   return child?.type==="span" ? child.props.children.at(-1) : child;
 }
 function buttons(){
@@ -441,6 +442,8 @@ await tick();
 await click("Search GitHub");
 assert.deepEqual(searches,["Demo","Demo","Demo"]);
 assert.equal(buttons().at(-1),"+ Save search");
+const iconFor=label=>render().find(n=>n.props["aria-label"]===label).props.children[0].props.children[0].props.fill;
+assert.notEqual(iconFor("+ Save search"),iconFor("Saved searches"));
 render().find(n=>n.type==="TextField").props.onChange({target:{value:"Draft"}});
 await click("+ Save search");
 assert.deepEqual(bookmarks,["Demo"]);
@@ -455,6 +458,7 @@ assert.deepEqual(searches,["Demo","Demo","Demo","Demo"]);
 assert.equal(render().find(n=>n.type==="TextField").props.value,"Demo");
 assert.ok(buttons().includes(repo));
 await click("Saved searches");
+assert.equal(iconFor("Remove saved searches"),"#ff9898");
 await click("Remove saved searches");
 await click("Remove • Demo");
 assert.ok(JSON.stringify(render()).includes("No saved searches yet"));

@@ -142,7 +142,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.4.3"})
     try:
         https = urllib.request.HTTPSHandler(context=_shared_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:

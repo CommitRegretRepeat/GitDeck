@@ -11,7 +11,7 @@ import {
   TextField,
 } from "@decky/ui";
 import { openTerms, closeTerms } from "./TermsReader";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 declare const termsDocument: string;
 const previewWarning =
@@ -382,6 +382,21 @@ function Panel() {
       setMessage(String(e));
     } finally {
       setBusy("");
+    }
+  }
+  const searching = useRef(false);
+  async function search(value: string) {
+    if (busy || searching.current || !value.trim()) return;
+    searching.current = true;
+    try {
+      await run("Searching…", async () => {
+        setResults([]);
+        const repos = await rpc<string[]>("search", { query: value.trim() });
+        if (!repos.length) setMessage("No results. Try owner/repo.");
+        setResults(repos);
+      });
+    } finally {
+      searching.current = false;
     }
   }
   function home() {
@@ -981,22 +996,35 @@ function Panel() {
               <>
                 {target && note("Match the installed copy of " + target)}
                 <PanelSectionRow>
-                  <TextField
-                    value={query}
-                    disabled={!!busy}
-                    placeholder="Name or owner/repo"
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
+                  <form
+                    role="search"
+                    style={{ width: "100%", margin: 0 }}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void search(query);
+                    }}
+                    onKeyDownCapture={(event) => {
+                      const input = event.target as HTMLInputElement;
+                      if (
+                        event.key !== "Enter" ||
+                        event.nativeEvent.isComposing ||
+                        event.keyCode === 229 ||
+                        input.tagName !== "INPUT"
+                      ) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (!event.repeat) void search(input.value);
+                    }}
+                  >
+                    <TextField
+                      value={query}
+                      disabled={!!busy}
+                      placeholder="Name or owner/repo"
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                  </form>
                 </PanelSectionRow>
-                {button("Search GitHub", () =>
-                  run("Searching…", async () => {
-                    setResults([]);
-                    const repos = await rpc<string[]>("search", { query });
-                    if (!repos.length)
-                      setMessage("No results. Try owner/repo.");
-                    setResults(repos);
-                  }),
-                )}
+                {button("Search GitHub", () => search(query))}
 
                 {results.map((repo) =>
                   button(repo, () =>

@@ -48,6 +48,7 @@ const replies = {
 };
 let poll, cleared=false, queued=[], acknowledged=[], finishScan;
 const notices=[];
+const searches=[];
 const settlements=[];
 const cache={count:2,size:1024,protected:0,policy:{install:true,update:true,cancel:true,backup:false}};
 let promptHandler,batchHandler,complete;
@@ -59,6 +60,7 @@ globalThis.window = {
     connect: (_version,name) => {
       assert.equal(name,"GitDeck");
       return {_version, toaster:{toast:data=>notices.push(data)}, callable: route => async (action,args) => {
+        if(action==="search")searches.push(args.query);
         if(action==="inventory")inventoryReads++;
         if(action==="panel")return {value:accepted?{channel:replies.self_channel,settings}:null};
         if(action==="terms")return {value:accepted};
@@ -413,7 +415,28 @@ await click("Back");
 await click("Discover");
 assertNoFooter();
 render().find(n=>n.type==="TextField").props.onChange({target:{value:"Demo"}});
+const searchInput = {tagName:"INPUT",value:"Demo"};
+const form=render().find(n=>n.props.role==="search").props;
+const enter={
+  key:"Enter",target:searchInput,nativeEvent:{},
+  preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}
+};
+form.onKeyDownCapture({...enter,key:"a"});
+form.onKeyDownCapture({...enter,repeat:true});
+form.onKeyDownCapture({...enter,nativeEvent:{isComposing:true}});
+form.onKeyDownCapture({...enter,target:{value:""}});
+form.onKeyDownCapture({...enter,target:{...searchInput,value:"  "}});
+assert.deepEqual(searches,[]);
+form.onKeyDownCapture(enter);
+assert.ok(enter.prevented && enter.stopped);
+form.onSubmit(enter);
+await tick();
+assert.deepEqual(searches,["Demo"]);
+assert.ok(buttons().includes(repo));
+form.onSubmit(enter);
+await tick();
 await click("Search GitHub");
+assert.deepEqual(searches,["Demo","Demo","Demo"]);
 assertNoFooter();
 replies.release.files.push({id:2,file:"Alternate.zip",size:12});
 replies.prepare.current = "";

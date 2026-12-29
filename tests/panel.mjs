@@ -1,5 +1,7 @@
 // Render the built plugin against a minimal Loader bridge, without Steam.
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const version = JSON.parse(readFileSync("package.json","utf8")).version;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const states = [];
 let modal;
@@ -156,6 +158,9 @@ function assertNoFooter(){
 function assertFooter(){
   const nodes=render();
   assert.equal(buttons().at(-1),"Disclaimer & Terms");
+  assert.equal(nodes.find(n=>n.type==="PanelSection").props.title,undefined);
+  const termsIndex=nodes.findIndex(n=>n.type==="ButtonItem" && labelOf(n)==="Disclaimer & Terms");
+  assert.ok(termsIndex>=0 && nodes.findIndex(n=>n.props.children==="GITDECK "+version)>termsIndex);
   assert.ok(nodes.some(n=>n.type==="svg" && n.props["aria-hidden"]));
   assert.ok(!JSON.stringify(nodes).includes("at your own risk"));
 }
@@ -229,6 +234,7 @@ await tick();
 assert.deepEqual(buttons(),["Discover","Plugin Library","Updates","Settings","Disclaimer & Terms"]);
 assertFooter();
 await click("Disclaimer & Terms");
+assert.ok(render().some(n=>n.type==="span" && n.props.children==="Version "+version));
 assertNoFooter();
 const region=render().find(n=>n.props.role==="region");
 assert.ok(render().some(n=>n.props.children==="D-pad or left stick to scroll"));
@@ -377,8 +383,6 @@ await click("Check for updates");
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
 replies.self_check = new Error("Offline");
 await click("Check for updates");
-const {readFileSync} = await import("node:fs");
-const version = JSON.parse(readFileSync("package.json","utf8")).version;
 assert.ok(JSON.stringify(render()).includes("GitDeck "+version));
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
 assertNoFooter();

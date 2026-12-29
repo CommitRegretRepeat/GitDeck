@@ -1,6 +1,7 @@
 import { Focusable, GamepadButton, ModalRoot, showModal } from "@decky/ui";
 import { useEffect, useRef } from "react";
 
+declare const installedVersion: string;
 declare const fullNotice: { text: string; heading: boolean }[];
 let active: ReturnType<typeof showModal> | undefined;
 
@@ -263,7 +264,7 @@ function DocumentReader({ closeModal = closeReader, changelog }: {
         `}</style>
         <header>
           <h1>{title}</h1>
-          <span>{changelog ? changelog.repo.split("/").pop() : fullNotice[1].text}</span>
+          <span>{changelog ? changelog.repo.split("/").pop() : "Version " + installedVersion}</span>
         </header>
         <div style={{ position: "relative", minHeight: 0 }}>
           <Focusable

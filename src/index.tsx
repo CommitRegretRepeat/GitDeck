@@ -870,9 +870,7 @@ function Panel() {
       }}
     >
       <style>{searchStyles}</style>
-      <PanelSection
-        title={title === "GitDeck" ? "GitDeck " + installedVersion : title}
-      >
+      <PanelSection title={title === "GitDeck" ? undefined : title}>
         {canBack && (
           <PanelSectionRow>
             <ButtonItem
@@ -1290,6 +1288,21 @@ function Panel() {
                   Disclaimer &amp; Terms
                 </span>
               </ButtonItem>
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <div
+                style={{
+                  width: "100%",
+                  textAlign: "center",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  letterSpacing: "0.08em",
+                  opacity: 0.75,
+                  padding: "6px 0",
+                }}
+              >
+                {"GITDECK " + installedVersion}
+              </div>
             </PanelSectionRow>
           </>
         ) : page === "Plugin Library" ? (

@@ -4,15 +4,25 @@ import { useEffect, useRef } from "react";
 declare const fullNotice: { text: string; heading: boolean }[];
 let active: ReturnType<typeof showModal> | undefined;
 
-export function closeTerms() {
+type Changelog = { repo: string; tag?: string; notes: string };
+
+export function closeReader() {
   active?.Close();
   active = undefined;
 }
 
 export function openTerms() {
+  openReader();
+}
+
+export function openChangelog(changelog: Changelog) {
+  openReader(changelog);
+}
+
+function openReader(changelog?: Changelog) {
   if (active) return;
-  const modal = showModal(<TermsReader />, undefined, {
-    strTitle: "GitDeck Disclaimer & Terms",
+  const modal = showModal(<DocumentReader changelog={changelog} />, undefined, {
+    strTitle: changelog ? "Changelog" : "GitDeck Disclaimer & Terms",
     bNeverPopOut: true,
     bHideActionIcons: true,
   });
@@ -29,7 +39,42 @@ const physicalDirections = new Map<number, number>([
   [20, -1], [21, 1], // Left stick up/down
 ]);
 
-function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
+// Keep publisher content inert. Only style headings, lists and bold markers.
+function changelogBlocks(notes: string) {
+  const blocks: { text: string; heading: boolean }[] = [];
+  let code = false;
+  let lines: string[] = [];
+  function flush() {
+    if (lines.length) blocks.push({ text: lines.join("\n"), heading: false });
+    lines = [];
+  }
+  for (const line of notes.split(/\r?\n/)) {
+    if (line.startsWith("```")) {
+      code = !code;
+      lines.push(line);
+    } else if (code) {
+      lines.push(line);
+    } else if (!line.trim()) {
+      flush();
+    } else {
+      const text = line.replace(/\*\*([^*]+)\*\*/g, "$1");
+      if (/^#{1,6} +/.test(text)) {
+        flush();
+        blocks.push({ text: text.replace(/^#{1,6} +/, ""), heading: true });
+      } else {
+        lines.push(text.replace(/^( *)[-*] +/, "$1• "));
+      }
+    }
+  }
+  flush();
+  return blocks;
+}
+
+function DocumentReader({ closeModal = closeReader, changelog }: {
+  closeModal?: () => void;
+  changelog?: Changelog;
+}) {
+  const title = changelog ? "Changelog" : fullNotice[0].text;
   const surface = useRef<HTMLDivElement>(null);
   const reader = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
@@ -181,7 +226,7 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
         ref={surface}
         className="gitdeck-reader"
         role="dialog"
-        aria-label="GitDeck Disclaimer & Terms"
+        aria-label={title}
         aria-modal="true"
       >
         <style>{`
@@ -204,6 +249,9 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
           .gitdeck-reader h2 { margin:1.2em 0 .4em; color:#8be9ff; font-size:1.18em; }
           .gitdeck-reader p { margin:0 0 .9em; }
           .gitdeck-reader article { width:88%; max-width:70ch; margin:auto; padding:1.4em 0 2em; overflow-wrap:anywhere; }
+          .gitdeck-reader .gitdeck-notes { white-space:pre-wrap; }
+          .gitdeck-reader .gitdeck-notes aside { margin-bottom:1em; }
+          .gitdeck-reader header span { max-width:55%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
           .gitdeck-reader aside { background:#1d3647; border-left:4px solid #71ddff; padding:.7em 1em; }
           .gitdeck-reader .gitdeck-document { height:100%; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; outline:none; scrollbar-width:none; }
           .gitdeck-reader .gitdeck-document::-webkit-scrollbar { display:none; }
@@ -214,15 +262,15 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
           .gitdeck-reader button b { color:#152433; background:#e5eef5; border-radius:50%; width:1.6em; text-align:center; }
         `}</style>
         <header>
-          <h1>{fullNotice[0].text}</h1>
-          <span>{fullNotice[1].text}</span>
+          <h1>{title}</h1>
+          <span>{changelog ? changelog.repo.split("/").pop() : fullNotice[1].text}</span>
         </header>
         <div style={{ position: "relative", minHeight: 0 }}>
           <Focusable
             ref={reader}
             className="gitdeck-document"
             role="region"
-            aria-label="Disclaimer text"
+            aria-label={changelog ? "Release notes" : "Disclaimer text"}
             tabIndex={0}
             preferredFocus
             noFocusRing
@@ -242,20 +290,26 @@ function TermsReader({ closeModal = closeTerms }: { closeModal?: () => void }) {
               if (event.key === "ArrowUp") move(event, -1);
             }}
           >
-            <article>
-              <aside>
-                <strong>Uninstalling GitDeck</strong>
-                <br />
-                Uninstalling GitDeck leaves the plugins you installed through it
-                in place. You can uninstall them individually in Decky Loader.
-              </aside>
-              {fullNotice
-                .slice(2)
-                .map(({ text, heading }) =>
+            <article className={changelog ? "gitdeck-notes" : ""}>
+              {changelog ? (
+                <aside>
+                  <strong>{changelog.repo}</strong>
+                  {changelog.tag && " • " + changelog.tag}
+                </aside>
+              ) : (
+                <aside>
+                  <strong>Uninstalling GitDeck</strong>
+                  <br />
+                  Uninstalling GitDeck leaves the plugins you installed through it
+                  in place. You can uninstall them individually in Decky Loader.
+                </aside>
+              )}
+              {(changelog ? changelogBlocks(changelog.notes) : fullNotice.slice(2))
+                .map(({ text, heading }, index) =>
                   heading ? (
-                    <h2 key={text}>{text}</h2>
+                    <h2 key={index}>{text}</h2>
                   ) : (
-                    <p key={text}>{text}</p>
+                    <p key={index}>{text}</p>
                   ),
                 )}
             </article>

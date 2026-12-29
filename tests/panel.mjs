@@ -129,7 +129,7 @@ function render() {
     nodes.push(node);
     walk(node.props.children);
   }
-  walk(modal ? modal.element.type({closeModal:modal.Close}) : plugin.content.type());
+  walk(modal ? modal.element.type({...modal.element.props,closeModal:modal.Close}) : plugin.content.type());
   for (const n of nodes.filter(n=>n.type==="ButtonItem" && labelOf(n)==="Back")) {
     assert.equal(n.props.bottomSeparator,"thick");
     assert.equal(n.props.children.props.children[0].type,"svg");
@@ -305,6 +305,19 @@ await click("Update all");
 assert.ok(JSON.stringify(render()).includes("Select a ZIP individually."));
 assert.ok(buttons().includes("Confirm updates (2)"));
 assert.ok(JSON.stringify(render()).includes("Demo changes"));
+async function checkReader(expected){
+  await click("Read full changelog");
+  const nodes=render();
+  assert.ok(nodes.some(n=>n.props["aria-label"]==="Release notes"));
+  assert.ok(JSON.stringify(nodes).includes(expected));
+  assert.ok(!JSON.stringify(nodes).includes("Uninstalling GitDeck"));
+  nodes.find(n=>n.props.role==="region").props.onCancel({stopPropagation(){},preventDefault(){}});
+  await tick();
+  assert.equal(modal,undefined);
+}
+assert.equal(buttons().filter(b=>b==="Read full changelog").length,1);
+await checkReader("Demo changes");
+assert.ok(buttons().includes("Confirm updates (2)"));
 assert.ok(JSON.stringify(render()).includes("No release notes provided."));
 await click("Cancel");
 assert.equal(nativeCall,undefined);
@@ -326,6 +339,8 @@ replies.check.splice(2);
 await click("Check for updates");
 await click("Update GitDeck");
 assert.ok(JSON.stringify(render()).includes("New reader controls"));
+await checkReader("New reader controls");
+assert.ok(buttons().includes("Confirm GitDeck update"));
 assert.equal(nativeCall,undefined);
 assert.ok(JSON.stringify(render()).includes("incomplete, experimental"));
 await click("Cancel");
@@ -361,11 +376,15 @@ const version = JSON.parse(readFileSync("package.json","utf8")).version;
 assert.ok(JSON.stringify(render()).includes("GitDeck "+version));
 assert.ok(!render().some(n=>n.props.children==="Update GitDeck"));
 assertNoFooter();
+replies.prepare.notes+="\n"+"x".repeat(750)+"\n\nFinal change";
 await click("Demo");
 assertNoFooter();
 assert.equal(nativeCall,undefined);
 assert.ok(JSON.stringify(render()).includes("new security or compatibility risks"));
 assert.ok(JSON.stringify(render()).includes("• Fixed scrolling"));
+assert.ok(!JSON.stringify(render()).includes("Final change"));
+await checkReader("Final change");
+assert.ok(buttons().includes("Confirm replacement"));
 assert.ok(!buttons().includes("View Repository"));
 await click("View release on GitHub");
 assert.equal(external,"https://github.com/"+repo+"/releases/tag/v2");

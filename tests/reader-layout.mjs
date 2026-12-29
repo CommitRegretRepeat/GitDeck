@@ -56,12 +56,21 @@ function setup() {
     host.remove();
   }
   function check(mode) {
+    const notesMode = mode.startsWith("notes-");
+    mode = mode.replace(/^notes-/, "");
     if(mode==="screen") checkSearch();
     const fallback=mode==="fallback";
     // Model a Steam dialog that clips fixed children to its own small box.
     const host=document.createElement("div");
     host.style.cssText="position:absolute;left:15vw;top:40vh;width:70vw;height:16vh;transform:translateZ(0);overflow:hidden";
-    const modal=TermsReader({closeModal:()=>document.body.replaceChildren()});
+    const changelog=notesMode ? {
+      repo:"owner/example", tag:"v2.0.0",
+      notes:"## Fixes\n- **Updated** plugin\n\n"+"<img src=x>\n"+"W".repeat(180)+"\n\n"+
+        "More release notes\n\n".repeat(100)+"Final change"
+    } : undefined;
+    const modal=DocumentReader({changelog,closeModal:()=>document.body.replaceChildren()});
+    if(notesMode && (modal.querySelector("img") || !modal.textContent.includes("Final change")
+      || modal.textContent.includes("Uninstalling GitDeck"))) return;
     if(fallback){
       host.style.cssText="width:75vw;transform:translateZ(0);overflow:hidden";
       modal.querySelector(".gitdeck-reader").showPopover=undefined;
@@ -175,7 +184,7 @@ try {
   const harness = `const check = (${setup.toString()})();`;
   writeFileSync(file,`<!doctype html><meta charset="utf-8"><body style="margin:0;font-family:sans-serif"><script type="module">${harness}\n${bundle}\ncheck(location.hash.slice(1));</script>`);
   for(const size of ["1280,800","960,600","854,534"]){
-    for(const mode of ["screen","messages","fallback"]){
+    for(const mode of ["screen","messages","fallback","notes-screen","notes-messages","notes-fallback"]){
       const html=execFileSync("google-chrome",["--headless","--disable-gpu","--window-size="+size,
         "--user-data-dir="+join(folder,"profile"),"--dump-dom",pathToFileURL(file).href+"#"+mode],{encoding:"utf8"});
       assert.ok(html.includes(">Reader layout passed</body>"),"Reader layout failed in "+mode+" at "+size);

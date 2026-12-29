@@ -674,8 +674,8 @@ class Tests(unittest.IsolatedAsyncioTestCase):
     def test_release_notes(self):
         for body in (None, "  ", 123):
             self.assertEqual(main.release_files("o/r", dict(tag_name="v1", assets=[], body=body))["notes"], "")
-        notes = main.release_files("o/r", dict(tag_name="v1", assets=[], body="x"*601))["notes"]
-        self.assertEqual(notes, "x"*600 + "…")
+        notes = main.release_files("o/r", dict(tag_name="v1", assets=[], body="x"*600 + "Final line"))["notes"]
+        self.assertEqual(notes, "x"*600 + "Final line")
 
     def test_channel_release_asset_and_background(self):
         self.install_fixture()

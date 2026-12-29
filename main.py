@@ -142,7 +142,7 @@ def fetch(url, limit=4 * 1024**2):
     resource = "search" if url.startswith(API + "/search/") else "core"
     if api and time.time() < retry_at(resource):
         raise limited(resource)
-    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.5.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GitDeck/0.5.2"})
     try:
         https = urllib.request.HTTPSHandler(context=_shared_context())
         with urllib.request.build_opener(Redirects(), https).open(req, timeout=20) as res:
@@ -220,9 +220,6 @@ def release_files(repo, data):
                               url=item["browser_download_url"], digest=item.get("digest")))
     body = data.get("body")
     notes = body.strip() if isinstance(body, str) else ""
-    # Keep the Quick Access panel compact, especially for Update all.
-    if len(notes) > 600:
-        notes = notes[:600].rstrip() + "…"
     return dict(repo=repo, tag=data["tag_name"], files=files, notes=notes)
 
 
@@ -933,7 +930,9 @@ class Plugin:
         if action == "plugin_preferences":
             return self._set_source(args)
         if action == "release":
-            return self._release(args["repo"], args.get("force", False), args.get("expected", ""))
+            # Send notes once with the selected package, not in the ZIP picker.
+            release_info = self._release(args["repo"], args.get("force", False), args.get("expected", ""))
+            return {k: v for k, v in release_info.items() if k != "notes"}
         if action == "check":
             return self._check_plugins(args.get("force", False))[0]
         if action == "prepare_update":

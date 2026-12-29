@@ -10,7 +10,7 @@ import {
   PanelSectionRow,
   TextField,
 } from "@decky/ui";
-import { openTerms, closeTerms } from "./TermsReader";
+import { openTerms, openChangelog, closeReader } from "./TermsReader";
 import { useEffect, useRef, useState } from "react";
 
 declare const termsDocument: string;
@@ -123,7 +123,7 @@ function startScheduler() {
   const timer = window.setInterval(tick, 60_000);
   return () => {
     stopped = true;
-    closeTerms();
+    closeReader();
     window.clearInterval(timer);
     stopObserving();
     subscribers.clear();
@@ -755,8 +755,10 @@ function Panel() {
   }
   function changelog(repo: string, tag?: string, notes?: string) {
     // Show publisher text only. Never render HTML or follow links in the body.
-    const text = notes
-      ?.replace(/^#{1,6} +/gm, "")
+    const preview = Array.from(notes?.slice(0, 1202) ?? "");
+    const excerpt = preview.slice(0, 600).join("") + (preview.length > 600 ? "…" : "");
+    const text = excerpt
+      .replace(/^#{1,6} +/gm, "")
       .replace(/^[-*] +/gm, "• ")
       .replace(/\*\*([^*\n]+)\*\*/g, "$1")
       .trim();
@@ -770,6 +772,9 @@ function Panel() {
             </div>
           </div>
         </PanelSectionRow>
+        {notes?.trim() && button("Read full changelog", () =>
+          openChangelog({ repo, tag, notes }),
+        )}
         {githubLink(
           "View release on GitHub",
           repo + "/releases" + (tag ? "/tag/" + encodeURIComponent(tag) : ""),
